@@ -17,16 +17,18 @@ Nothing to install — each download is the whole app.
 
 **What it does**
 
-- Mouse: left, right or middle button, single or double click, at the cursor or a fixed spot; full clicks (held 20–50 ms) or half clicks (an instant tap)
+- Mouse: left, right or middle button, single or double click, at the cursor or a fixed spot, held for a typed time (0–1000 ms)
 - Drags: hold a button and glide between two points over a set time
-- Keyboard: any key, with Ctrl/Shift/Alt/Cmd, and a set hold time
+- Keyboard: any key, with Ctrl/Shift/Alt/Cmd, and a set hold time; Shift, Ctrl, Alt and Win work alone too
 - Macros: record what you do and replay it, or build one by hand from clicks, drags, keys and waits, with If / Else if / Else, While and For blocks, Go to line and Stop
 - Conditions for If and While: screen checks for a color (hex code, color wheel or dropper), a pattern of several colors, or an image, each with its own and / or switch and not, plus groups for brackets
 - Clicks and drags that aim at what a screen check finds: its center, or the center moved by pixels or by a share of its size
+- Edit macro lines in place (double-click; the line turns green), drag lines to reorder them, and give click, drag, key and wait lines a random ± time
 - Undo and Redo for macro edits (Ctrl+Z / Ctrl+Y)
 - Saved macros listed in the app, with rename, delete, download as `.json` and import
 - Interval from 1 ms to 24 hours, optional random variation, repeat forever or a set number of times
-- Lag protection: slows down automatically when your computer or the target app falls behind (including a game that stops redrawing), with an optional notification, and speeds back up once it clears
+- Lag protection: slows down automatically when your computer or the target app falls behind (including a game that stops redrawing), never below a quarter speed, with an optional notification, and speeds back up once it clears
+- Human-like input: slightly uneven timing, clicks a pixel or two off, and a gliding cursor (it can't hide that input comes from a program)
 - A global start/stop hotkey (F6 by default) that works from any window
 - Key bindings: give saved setups their own keys (like Ctrl+1), and let some run alongside each other; or make keys that pause, step one line of, or move the macro running from the window
 - Pause and Resume, with a choosable start delay and resume delay

@@ -6,14 +6,19 @@ using Avalonia.Media;
 
 namespace AutoClicker.Views;
 
-/// <summary>One line of the macro as shown in the step list: its number, indented to its block's depth.</summary>
-sealed record StepRow(int Line, int Depth, string Text, bool IsControl)
+/// <summary>
+/// One line of the macro as shown in the step list: its number, indented to its block's depth.
+/// The line being edited (double-clicked) is green, and changes to it apply as they're made.
+/// </summary>
+sealed record StepRow(int Line, int Depth, string Text, bool IsControl, bool IsEditing = false)
 {
     const double IndentWidth = 22;
 
     static readonly IBrush LineBrush = new SolidColorBrush(Color.Parse("#5E6676"));
     static readonly IBrush ControlBrush = new SolidColorBrush(Color.Parse("#60A5FA"));
     static readonly IBrush GuideBrush = new SolidColorBrush(Color.Parse("#2A303C"));
+    static readonly IBrush EditingBack = new SolidColorBrush(Color.Parse("#14532D"));
+    static readonly IBrush EditingEdge = new SolidColorBrush(Color.Parse("#22C55E"));
 
     public static readonly FuncDataTemplate<StepRow> Template = new((row, _) =>
     {
@@ -52,6 +57,19 @@ sealed record StepRow(int Line, int Depth, string Text, bool IsControl)
         body.Children.Add(text);
         ToolTip.SetTip(body, row.Text);
         grid.Children.Add(body);
-        return grid;
+        if (!row.IsEditing) return grid;
+
+        // Drawn over the selection color, so it stays green while selected.
+        ToolTip.SetTip(body, row.Text + " (being edited: changes in the editor below apply to it straight away; select another line to finish)");
+        return new Border
+        {
+            Background = EditingBack,
+            BorderBrush = EditingEdge,
+            BorderThickness = new Thickness(3, 0, 0, 0),
+            CornerRadius = new CornerRadius(4),
+            Margin = new Thickness(-4, -4),
+            Padding = new Thickness(1, 4, 4, 4),
+            Child = grid
+        };
     });
 }

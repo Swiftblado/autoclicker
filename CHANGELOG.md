@@ -1,5 +1,17 @@
 # Changelog
 
+## v3.2.0 (November 29, 2026)
+
+- Fixed: "Slow down when lagging" could stop a macro outright. During long lag it kept halving the speed every second, until the next pass was half an hour away. It now never goes below a quarter of the set speed, so a run keeps going and speeds back up when the lag clears.
+- Fixed: while anything runs, the app's windows are left out of what screen checks see (on Windows), so a check finds its target even when an Auto Clicker window, or a window that's always on top, covers it.
+- Full and half clicks are gone. Every click holds the button down for a typed time, 0 to 1000 ms (20 ms by default), like key presses. Old settings carry over: a half click becomes 0 ms.
+- Click, drag, key and wait lines in a macro have a "±" box: each time the line runs, its time is up to that much shorter or longer, at random.
+- Double-click a macro line to edit it in place: it turns green and takes every change in the editor straight away. Select another line to finish. The Replace button is gone (key bindings keep theirs).
+- Drag macro lines to move them. Shift- or Ctrl-click picks several, which move together in order. A blue line shows where they'll land, Go to lines keep pointing at the same lines, and Undo puts them back. Up, Down and Delete work on all the selected lines.
+- Click lines can click wherever the mouse is.
+- Shift, Ctrl, Alt and Win on their own can be pressed by key presses and macro key lines, and on Windows used as the start/stop key or a binding's key (by tapping them alone).
+- New option "Human-like input": times vary slightly and unevenly, clicks land a pixel or two off the exact spot (still inside what a screen check found), and the cursor glides to each spot on a gentle curve. It keeps changes to the run small, but it can't hide that input comes from a program.
+- The window is much smaller: one column with Setup, Timing & options and Key bindings tabs, with Start, Pause, Stop and the status always at the bottom.
 ## v3.1.0 (November 21, 2026)
 
 - Fixed: a macro waiting in a While loop (or a long Wait) no longer sets off lag protection. While a macro only waits, looks at the screen or is paused, it sends nothing, so that time isn't judged as lag, and a slow-down only stretches the time a pass spends clicking and typing.

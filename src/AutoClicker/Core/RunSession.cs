@@ -59,8 +59,9 @@ public sealed class RunSession
         Control.Reset();
         if (startLine > 0) Control.JumpTo(startLine);
         // With the lag check on, every send is timed: a slow one is a sign of lag.
+        var human = new Humanizer(setup.HumanLike);
         var action = setup.Build(setup.LagCheck ? new TimedInputBackend(backend, governor.ReportSend) : backend,
-            Control, setup.LagCheck ? governor : null);
+            Control, setup.LagCheck ? governor : null, human);
         Macro = action as MacroAction;
         Slowed = false;
 
@@ -76,7 +77,7 @@ public sealed class RunSession
         if (delay < minDelay) delay = minDelay;
 
         activity = RunActivity.Begin();
-        runner.Start(action, setup.IntervalMs, setup.JitterMs, setup.Repeat, setup.LagCheck ? governor : null, delay, Control);
+        runner.Start(action, setup.IntervalMs, setup.JitterMs, setup.Repeat, setup.LagCheck ? governor : null, delay, Control, human);
     }
 
     /// <summary>Stops the run, or tidies up after one that finished its repeat count. Safe to call twice.</summary>

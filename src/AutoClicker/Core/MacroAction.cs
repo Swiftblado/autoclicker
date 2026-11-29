@@ -17,6 +17,7 @@ public sealed class MacroAction : IInputAction
     readonly List<MacroStep> steps;
     readonly RunControl control;
     readonly LagGovernor? lag;
+    readonly Humanizer human;
     int currentStepIndex = -1;
 
     /// <summary>
@@ -27,11 +28,13 @@ public sealed class MacroAction : IInputAction
 
     /// <param name="control">Pause, step and go-to-line from outside; a fresh one when not given.</param>
     /// <param name="lag">Told when the macro is only waiting or looking, so lag protection doesn't judge those times.</param>
-    public MacroAction(IInputBackend backend, Macro macro, RunControl? control = null, LagGovernor? lag = null)
+    /// <param name="human">Human-like input, or <see cref="Humanizer.Off"/> (the default) for exact input.</param>
+    public MacroAction(IInputBackend backend, Macro macro, RunControl? control = null, LagGovernor? lag = null, Humanizer? human = null)
     {
         this.backend = backend;
         this.control = control ?? new RunControl();
         this.lag = lag;
+        this.human = human ?? Humanizer.Off;
         // Snapshot so edits made in the UI while this runs can't mutate what's executing.
         steps = new List<MacroStep>(macro.Steps);
         blocks = MacroBlocks.Analyze(steps);
@@ -214,7 +217,7 @@ public sealed class MacroAction : IInputAction
                     // Waits leave the mouse and keyboard free for another run, and can be paused
                     // or cut short by a go-to-line.
                     case StepKind.Wait:
-                        if (!control.Sleep(step.DurationMs, cancel)) continue;
+                        if (!control.Sleep(human.Vary(human.Spread(step.DurationMs, step.VaryMs)), cancel)) continue;
                         break;
 
                     default:
@@ -311,17 +314,20 @@ public sealed class MacroAction : IInputAction
     {
         var from = step.From;
         var to = step.To;
+        PixelRect? fromBox = null, toBox = null;
         if (step.Kind is StepKind.Click or StepKind.Drag)
         {
             if (step.FromCheck != null)
             {
-                if (ScreenCheck.Aim(step.FromCheck, TemplateOf(step.FromCheck)) is not { } aimed) return;
-                from = aimed;
+                if (ScreenCheck.Find(step.FromCheck, TemplateOf(step.FromCheck), measure: true) is not { } found) return;
+                from = ScreenCheck.SpotIn(step.FromCheck, found.Box);
+                fromBox = found.Box;
             }
             if (step.Kind == StepKind.Drag && step.ToCheck != null)
             {
-                if (ScreenCheck.Aim(step.ToCheck, TemplateOf(step.ToCheck)) is not { } aimed) return;
-                to = aimed;
+                if (ScreenCheck.Find(step.ToCheck, TemplateOf(step.ToCheck), measure: true) is not { } found) return;
+                to = ScreenCheck.SpotIn(step.ToCheck, found.Box);
+                toBox = found.Box;
             }
         }
         if (cancel.IsCancellationRequested) return;
@@ -335,16 +341,22 @@ public sealed class MacroAction : IInputAction
                 switch (step.Kind)
                 {
                     case StepKind.Move:
-                        backend.SetCursorPosition(to);
+                        human.MoveTo(backend, to, cancel);
                         break;
 
                     case StepKind.Click:
-                        if (!step.AtCursor || step.FromCheck != null) backend.SetCursorPosition(from);
-                        backend.SendClick(step.Button, Math.Max(1, step.ClickCount), Math.Max(0, step.HoldMs));
+                        if (!step.AtCursor || step.FromCheck != null)
+                        {
+                            human.MoveTo(backend, human.Spread(from, fromBox), cancel);
+                            human.Settle(cancel);
+                        }
+                        backend.SendClick(step.Button, Math.Max(1, step.ClickCount),
+                            human.Vary(human.Spread(Math.Max(0, step.HoldMs), step.VaryMs)));
                         break;
 
                     case StepKind.Drag:
-                        RunDrag(step.Button, from, to, step.DurationMs, cancel);
+                        RunDrag(step.Button, human.Spread(from, fromBox), human.Spread(to, toBox),
+                            human.Vary(human.Spread(step.DurationMs, step.VaryMs, floor: 10)), cancel);
                         break;
 
                     case StepKind.Key:
@@ -361,7 +373,8 @@ public sealed class MacroAction : IInputAction
 
     void RunDrag(ClickButton button, PixelPoint from, PixelPoint to, int durationMs, CancellationToken cancel)
     {
-        backend.SetCursorPosition(from);
+        human.MoveTo(backend, from, cancel);
+        human.Settle(cancel);
         backend.SendMouseButton(button, true);
         try
         {
@@ -383,14 +396,15 @@ public sealed class MacroAction : IInputAction
         {
             foreach (var modifier in ModifierOrder)
             {
-                if (!step.Modifiers.HasFlag(modifier)) continue;
+                // A lone Shift (say) is the key itself; it isn't also held around itself.
+                if (!step.Modifiers.HasFlag(modifier) || KeyMap.ModifierOf(step.Key) == modifier) continue;
                 var modifierKey = KeyMap.ModifierKey(modifier);
                 backend.SendKey(modifierKey, true);
                 held.Add(modifierKey);
             }
 
             backend.SendKey(step.Key, true);
-            Wait.For(step.DurationMs, cancel);
+            Wait.For(human.Vary(human.Spread(step.DurationMs, step.VaryMs)), cancel);
             backend.SendKey(step.Key, false);
         }
         finally

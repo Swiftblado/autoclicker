@@ -26,14 +26,14 @@ public sealed class Runner
     /// holds the first action back, e.g. while the lag monitor learns what the target normally looks like.
     /// </summary>
     public void Start(IInputAction action, double intervalMs, int jitterMs, long repeat, LagGovernor? lag = null,
-        TimeSpan startDelay = default, RunControl? control = null)
+        TimeSpan startDelay = default, RunControl? control = null, Humanizer? human = null)
     {
         Stop();
         stopRequested = false;
         cancellation = new CancellationTokenSource();
         var cancel = cancellation.Token;
         Interlocked.Exchange(ref count, 0);
-        thread = new Thread(() => Loop(action, intervalMs, jitterMs, repeat, lag, startDelay, control, cancel))
+        thread = new Thread(() => Loop(action, intervalMs, jitterMs, repeat, lag, startDelay, control, human ?? Humanizer.Off, cancel))
         {
             IsBackground = true,
             Priority = ThreadPriority.AboveNormal,
@@ -53,7 +53,7 @@ public sealed class Runner
     }
 
     void Loop(IInputAction action, double intervalMs, int jitterMs, long repeat, LagGovernor? lag,
-        TimeSpan startDelay, RunControl? control, CancellationToken cancel)
+        TimeSpan startDelay, RunControl? control, Humanizer human, CancellationToken cancel)
     {
         RunActivity.KeepTimersPrecise();
         // Windows' default timer resolution is ~15 ms, too coarse for short intervals.
@@ -86,6 +86,7 @@ public sealed class Runner
 
                 double delay = intervalMs;
                 if (jitterMs > 0) delay += rng.Next(-jitterMs, jitterMs + 1);
+                delay = human.Vary(delay);   // the same thread as the action, so it can share the humanizer
                 if (delay < 1) delay = 1;
                 // A macro says how long it spent sending input; its waits, checks and pauses don't count.
                 double performMs = action is MacroAction macro ? macro.ActiveMs : clock.Elapsed.TotalMilliseconds - started;

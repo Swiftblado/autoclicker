@@ -21,7 +21,7 @@ public interface IInputBackend : IDisposable
 
     /// <summary>
     /// Clicks <paramref name="clickCount"/> times. Each press is held for <paramref name="holdMs"/>
-    /// before release; 0 releases at once (a half click).
+    /// before release; 0 releases at once.
     /// </summary>
     void SendClick(ClickButton button, int clickCount, int holdMs);
 

@@ -9,7 +9,11 @@ namespace AutoClicker.Hotkeys;
 
 /// <summary>
 /// Win32 RegisterHotKey. The hotkey needs a window with a message loop, so this owns a
-/// hidden message-only window on its own thread.
+/// hidden message-only window on its own thread. A lone Shift, Ctrl, Alt or Win can't be a
+/// RegisterHotKey hotkey, so for those a low-level keyboard hook on the same thread watches for
+/// the key being tapped on its own (pressed and let go with no other key in between), which
+/// typing a capital letter or a shortcut never does. The hook only watches; the key still
+/// reaches every other app.
 /// </summary>
 [SupportedOSPlatform("windows")]
 sealed class WindowsHotkeyService : IHotkeyService
@@ -28,12 +32,17 @@ sealed class WindowsHotkeyService : IHotkeyService
     IntPtr hwnd;
     bool registered;
     string? registerError;
+    IntPtr hook;
+    readonly HookProc hookProc;   // kept alive for as long as the hook exists
+    uint tapVk;          // the modifier key watched for a tap, or 0
+    bool tapArmed;       // it's down and nothing else has been pressed since
 
     public event Action? Pressed;
 
     public WindowsHotkeyService()
     {
         wndProc = WindowProc;
+        hookProc = KeyboardHook;
     }
 
     public bool TryRegister(Key key, Modifiers modifiers, out string? error)
@@ -46,7 +55,9 @@ sealed class WindowsHotkeyService : IHotkeyService
         }
 
         using var ready = new ManualResetEventSlim(false);
-        thread = new Thread(() => MessageLoop(codes.WindowsVk, WindowsModifiers(modifiers), ready))
+        // A modifier on its own (its own flag aside) is watched for a tap instead of registered.
+        bool tap = KeyMap.ModifierOf(key) != Modifiers.None && (modifiers & ~KeyMap.ModifierOf(key)) == Modifiers.None;
+        thread = new Thread(() => MessageLoop(codes.WindowsVk, WindowsModifiers(modifiers), tap, ready))
         {
             IsBackground = true,
             Name = "AutoClicker.Hotkey"
@@ -59,7 +70,7 @@ sealed class WindowsHotkeyService : IHotkeyService
         return registered;
     }
 
-    void MessageLoop(ushort vk, uint modifierFlags, ManualResetEventSlim ready)
+    void MessageLoop(ushort vk, uint modifierFlags, bool tap, ManualResetEventSlim ready)
     {
         var wndClass = new WNDCLASSEX
         {
@@ -85,8 +96,16 @@ sealed class WindowsHotkeyService : IHotkeyService
                 return;
             }
 
-            registered = RegisterHotKey(hwnd, HotkeyId, MOD_NOREPEAT | modifierFlags, vk);
-            if (!registered)
+            if (tap)
+            {
+                tapVk = vk;
+                tapArmed = false;
+                hook = SetWindowsHookEx(WH_KEYBOARD_LL, hookProc, GetModuleHandle(null), 0);
+                registered = hook != IntPtr.Zero;
+                if (!registered) registerError = "Windows wouldn't let the app watch that key";
+            }
+            else registered = RegisterHotKey(hwnd, HotkeyId, MOD_NOREPEAT | modifierFlags, vk);
+            if (!registered && registerError == null)
                 registerError = "another app is already using it";
         }
         finally
@@ -100,7 +119,8 @@ sealed class WindowsHotkeyService : IHotkeyService
             DispatchMessage(ref msg);
         }
 
-        if (registered) UnregisterHotKey(hwnd, HotkeyId);
+        if (hook != IntPtr.Zero) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
+        else if (registered) UnregisterHotKey(hwnd, HotkeyId);
         if (hwnd != IntPtr.Zero) DestroyWindow(hwnd);
         UnregisterClass(className, wndClass.hInstance);
         hwnd = IntPtr.Zero;
@@ -126,6 +146,53 @@ sealed class WindowsHotkeyService : IHotkeyService
         }
         return DefWindowProc(window, msg, wParam, lParam);
     }
+
+    /// <summary>
+    /// Fires on a tap of the watched modifier: down, then up, with no other key in between. Input
+    /// the app sends itself (marked injected) is ignored, so a run pressing Shift can't trigger it.
+    /// </summary>
+    IntPtr KeyboardHook(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code >= 0)
+        {
+            var data = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+            if ((data.flags & LLKHF_INJECTED) == 0)
+            {
+                int message = wParam.ToInt32();
+                bool down = message is WM_KEYDOWN or WM_SYSKEYDOWN;
+                bool up = message is WM_KEYUP or WM_SYSKEYUP;
+                if (data.vkCode == tapVk)
+                {
+                    if (down && !tapArmed) tapArmed = true;   // key repeat while held changes nothing
+                    else if (up && tapArmed)
+                    {
+                        tapArmed = false;
+                        Pressed?.Invoke();
+                    }
+                }
+                else if (down) tapArmed = false;   // part of a shortcut, not a tap
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
+    }
+
+    const int WH_KEYBOARD_LL = 13;
+    const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105;
+    const uint LLKHF_INJECTED = 0x10;
+
+    delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct KBDLLHOOKSTRUCT
+    {
+        public uint vkCode, scanCode, flags, time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern IntPtr SetWindowsHookEx(int idHook, HookProc callback, IntPtr hMod, uint threadId);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
 
     public void Unregister()
     {

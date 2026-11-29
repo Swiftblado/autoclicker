@@ -48,6 +48,8 @@ public sealed class RunSetup
     /// <summary>How many times (or macro passes) to run; 0 runs until stopped.</summary>
     public long Repeat { get; set; }
     public bool LagCheck { get; set; } = true;
+    /// <summary>Human-like input: see <see cref="Humanizer"/>.</summary>
+    public bool HumanLike { get; set; }
 
     /// <summary>Why this setup can't run, in words for the user; null when it can.</summary>
     public string? Problem()
@@ -64,13 +66,14 @@ public sealed class RunSetup
     /// <param name="target">Where the action sends its input: the backend itself, or a wrapper round it.</param>
     /// <param name="control">For a macro: pause, step and go-to-line from outside.</param>
     /// <param name="lag">For a macro: told when it only waits or looks, so that isn't judged as lag.</param>
-    public IInputAction Build(IInputBackend target, RunControl? control = null, LagGovernor? lag = null) => Mode switch
+    /// <param name="human">How human-like to make the input; <see cref="Humanizer.Off"/> leaves it exact.</param>
+    public IInputAction Build(IInputBackend target, RunControl? control = null, LagGovernor? lag = null, Humanizer? human = null) => Mode switch
     {
-        AutomationMode.Clicks => new MouseClickAction(target, Button, ClickCount, HoldMs, FixedPosition, new PixelPoint(X, Y)),
+        AutomationMode.Clicks => new MouseClickAction(target, Button, ClickCount, HoldMs, FixedPosition, new PixelPoint(X, Y), human),
         AutomationMode.Drags => new DragAction(target, DragButton, new PixelPoint(DragFromX, DragFromY),
-            new PixelPoint(DragToX, DragToY), DragDurationMs),
-        AutomationMode.Keys => new KeyPressAction(target, Key, Modifiers, KeyHoldMs),
-        _ => new MacroAction(target, new Macro { Steps = Steps }, control, lag)
+            new PixelPoint(DragToX, DragToY), DragDurationMs, human),
+        AutomationMode.Keys => new KeyPressAction(target, Key, Modifiers, KeyHoldMs, human),
+        _ => new MacroAction(target, new Macro { Steps = Steps }, control, lag, human)
     };
 
     /// <summary>"click", "drag", "key press" or "pass", for counting what a run has done.</summary>
@@ -82,16 +85,15 @@ public sealed class RunSetup
         _ => count == 1 ? "pass" : "passes"
     };
 
-    /// <summary>One line for the bindings list, e.g. "Half left clicks at (200, 300) every 10 ms".</summary>
+    /// <summary>One line for the bindings list, e.g. "Left clicks at (200, 300), held 20 ms every 10 ms".</summary>
     public string Describe()
     {
         string what = Mode switch
         {
             AutomationMode.Clicks =>
-                (ClickHold.IsHalf(HoldMs) ? "Half " : "") +
-                (ClickHold.IsHalf(HoldMs) ? ButtonName(Button) : Capitalized(ButtonName(Button))) +
+                Capitalized(ButtonName(Button)) +
                 (ClickCount > 1 ? " double-clicks" : " clicks") +
-                (FixedPosition ? " at (" + X + ", " + Y + ")" : ""),
+                (FixedPosition ? " at (" + X + ", " + Y + ")" : "") + ", held " + HoldMs + " ms",
             AutomationMode.Drags => Capitalized(ButtonName(DragButton)) + " drags (" + DragFromX + ", " + DragFromY +
                                     ") → (" + DragToX + ", " + DragToY + ")",
             AutomationMode.Keys => "Press " + KeyMap.ComboName(Key, Modifiers),
@@ -99,7 +101,7 @@ public sealed class RunSetup
         };
         string often = Mode == AutomationMode.Macro ? ", again after " : " every ";
         string times = Repeat > 0 ? ", " + Repeat.ToString("N0", CultureInfo.CurrentCulture) + (Repeat == 1 ? " time" : " times") : "";
-        return what + often + Interval(IntervalMs) + times;
+        return what + often + Interval(IntervalMs) + times + (HumanLike ? ", human-like" : "");
     }
 
     static string ButtonName(ClickButton button) => button.ToString().ToLowerInvariant();

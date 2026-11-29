@@ -18,23 +18,30 @@ public interface IInputAction
 
 public sealed class MouseClickAction(
     IInputBackend backend, ClickButton button, int clickCount, int holdMs, bool useFixedPosition,
-    PixelPoint position)
+    PixelPoint position, Humanizer? human = null)
     : IInputAction
 {
+    readonly Humanizer human = human ?? Humanizer.Off;
+
     public void Perform(CancellationToken cancel)
     {
         lock (InputGate.Lock)
         {
-            if (useFixedPosition) backend.SetCursorPosition(position);
-            backend.SendClick(button, clickCount, holdMs);
+            if (useFixedPosition)
+            {
+                human.MoveTo(backend, human.Spread(position), cancel);
+                human.Settle(cancel);
+            }
+            backend.SendClick(button, clickCount, human.Vary(holdMs));
         }
     }
 }
 
-public sealed class KeyPressAction(IInputBackend backend, Key key, Modifiers modifiers, int holdMs)
+public sealed class KeyPressAction(IInputBackend backend, Key key, Modifiers modifiers, int holdMs, Humanizer? human = null)
     : IInputAction
 {
     static readonly Modifiers[] Order = [Modifiers.Control, Modifiers.Shift, Modifiers.Alt, Modifiers.Meta];
+    readonly Humanizer human = human ?? Humanizer.Off;
 
     public void Perform(CancellationToken cancel)
     {
@@ -43,14 +50,16 @@ public sealed class KeyPressAction(IInputBackend backend, Key key, Modifiers mod
             var held = new List<Key>();
             foreach (var modifier in Order)
             {
-                if (!modifiers.HasFlag(modifier)) continue;
+                // A lone Shift (say) is the key itself; it isn't also held around itself.
+                if (!modifiers.HasFlag(modifier) || KeyMap.ModifierOf(key) == modifier) continue;
                 var modifierKey = KeyMap.ModifierKey(modifier);
                 backend.SendKey(modifierKey, true);
                 held.Add(modifierKey);
             }
 
             backend.SendKey(key, true);
-            if (holdMs > 0) Wait.For(holdMs, cancel);
+            int hold = human.Vary(holdMs);
+            if (hold > 0) Wait.For(hold, cancel);
             backend.SendKey(key, false);
 
             for (int i = held.Count - 1; i >= 0; i--)
@@ -65,20 +74,23 @@ public sealed class KeyPressAction(IInputBackend backend, Key key, Modifiers mod
 /// teleporting from start to end reads as a click in most of them.
 /// </summary>
 public sealed class DragAction(
-    IInputBackend backend, ClickButton button, PixelPoint from, PixelPoint to, int durationMs)
+    IInputBackend backend, ClickButton button, PixelPoint from, PixelPoint to, int durationMs, Humanizer? human = null)
     : IInputAction
 {
     const int StepIntervalMs = 10;
+    readonly Humanizer human = human ?? Humanizer.Off;
 
     public void Perform(CancellationToken cancel)
     {
         lock (InputGate.Lock)
         {
-            backend.SetCursorPosition(from);
+            var start = human.Spread(from);
+            human.MoveTo(backend, start, cancel);
+            human.Settle(cancel);
             backend.SendMouseButton(button, true);
             try
             {
-                Glide(backend, from, to, durationMs, cancel);
+                Glide(backend, start, human.Spread(to), human.Vary(durationMs), cancel);
             }
             finally
             {

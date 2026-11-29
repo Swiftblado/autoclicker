@@ -15,7 +15,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Controls.Primitives;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using KeyBinding = AutoClicker.Core.KeyBinding;
 
 namespace AutoClicker.Views;
@@ -34,6 +36,9 @@ public partial class MainWindow : Window
     }
 
     const int DefaultStartDelaySeconds = 3;
+
+    /// <summary>The editor's title while a line is being edited, matching the line's green.</summary>
+    static readonly Avalonia.Media.IBrush EditingBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#4ADE80"));
 
     /// <summary>How many changes to the macro's lines Undo can take back.</summary>
     const int UndoLimit = 100;
@@ -55,7 +60,9 @@ public partial class MainWindow : Window
     static readonly Key[] HotkeyChoices =
     [
         Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6,
-        Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12
+        Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12,
+        // Tapped on their own (Windows only); listed last so saved choices above keep their place.
+        Key.LeftShift, Key.LeftCtrl, Key.LeftAlt, Key.RightShift, Key.RightCtrl, Key.RightAlt
     ];
 
     readonly IInputBackend backend = InputBackend.Create();
@@ -118,15 +125,9 @@ public partial class MainWindow : Window
         HotkeyBox.ItemsSource = HotkeyChoices.Select(KeyMap.Name).ToList();
         StepList.ItemsSource = stepRows;
         StepList.ItemTemplate = StepRow.Template;
-        var holdChoices = ClickHold.ChoicesMs.Select(ms => ms + " ms").Append("Custom…").ToList();
-        HoldBox.ItemsSource = holdChoices;
-        StepHoldBox.ItemsSource = holdChoices;
-        HoldBox.SelectedIndex = StepHoldBox.SelectedIndex = Array.IndexOf(ClickHold.ChoicesMs, ClickHold.DefaultMs);
-        HoldCustom.Maximum = StepHoldCustom.Maximum = ClickHold.MaxCustomMs;
-        HoldCustom.Value = StepHoldCustom.Value = ClickHold.DefaultMs;
         foreach (var help in new[] { HoldHelp, StepHoldHelp })
         {
-            ToolTip.SetTip(help, "What can be clicked this fast?");
+            ToolTip.SetTip(help, "How long should a click hold?");
             help.Flyout = new Flyout
             {
                 Content = new TextBlock { Text = ClickHold.HelpText, TextWrapping = Avalonia.Media.TextWrapping.Wrap, MaxWidth = 320 }
@@ -135,13 +136,12 @@ public partial class MainWindow : Window
 
         ModeBox.SelectionChanged += (_, _) => { UpdateControls(); };
         StepTypeBox.SelectionChanged += (_, _) => UpdateControls();
-        StepList.SelectionChanged += (_, _) => UpdateControls();
-        PressBox.SelectionChanged += (_, _) => UpdateControls();
-        StepPressBox.SelectionChanged += (_, _) => UpdateControls();
-        HoldBox.SelectionChanged += (_, _) => UpdateControls();
-        StepHoldBox.SelectionChanged += (_, _) => UpdateControls();
-        HoldCustom.ValueChanged += (_, _) => UpdateControls();
-        StepHoldCustom.ValueChanged += (_, _) => UpdateControls();
+        StepList.SelectionChanged += (_, _) => OnStepSelectionChanged();
+        StepList.AddHandler(PointerPressedEvent, OnStepPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        StepList.AddHandler(PointerMovedEvent, OnStepPointerMoved, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
+        StepList.AddHandler(PointerReleasedEvent, OnStepPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        StepList.AddHandler(PointerCaptureLostEvent, (_, _) => CancelLineDrag(), RoutingStrategies.Bubble, handledEventsToo: true);
+        WireEditorChanges();
         PositionFixed.IsCheckedChanged += OnSettingChanged;
         PositionCursor.IsCheckedChanged += OnSettingChanged;
         RepeatForever.IsCheckedChanged += OnSettingChanged;
@@ -158,9 +158,9 @@ public partial class MainWindow : Window
         StepClickAimBox.SelectionChanged += (_, _) => UpdateControls();
         StepDragFromAimBox.SelectionChanged += (_, _) => UpdateControls();
         StepDragToAimBox.SelectionChanged += (_, _) => UpdateControls();
-        StepClickCheckButton.Click += async (_, _) => { clickCheck = await EditAimAsync(clickCheck) ?? clickCheck; UpdateControls(); };
-        StepDragFromCheckButton.Click += async (_, _) => { dragFromCheck = await EditAimAsync(dragFromCheck) ?? dragFromCheck; UpdateControls(); };
-        StepDragToCheckButton.Click += async (_, _) => { dragToCheck = await EditAimAsync(dragToCheck) ?? dragToCheck; UpdateControls(); };
+        StepClickCheckButton.Click += async (_, _) => { clickCheck = await EditAimAsync(clickCheck) ?? clickCheck; EditorChanged(); UpdateControls(); };
+        StepDragFromCheckButton.Click += async (_, _) => { dragFromCheck = await EditAimAsync(dragFromCheck) ?? dragFromCheck; EditorChanged(); UpdateControls(); };
+        StepDragToCheckButton.Click += async (_, _) => { dragToCheck = await EditAimAsync(dragToCheck) ?? dragToCheck; EditorChanged(); UpdateControls(); };
         StepUndoButton.Click += (_, _) => UndoMacro();
         StepRedoButton.Click += (_, _) => RedoMacro();
         KeyDown += OnWindowKeyDown;
@@ -173,8 +173,7 @@ public partial class MainWindow : Window
         StepDragToPick.Click += (_, _) => StartPick(StepDragToX, StepDragToY, StepDragToPick);
 
         RecordButton.Click += (_, _) => ToggleRecording();
-        StepAddButton.Click += async (_, _) => await AddStepAsync(replaceSelected: false);
-        StepReplaceButton.Click += async (_, _) => await AddStepAsync(replaceSelected: true);
+        StepAddButton.Click += async (_, _) => await AddStepAsync();
         StepList.DoubleTapped += async (_, _) => await EditSelectedStepAsync();
         StepUpButton.Click += (_, _) => MoveStep(-1);
         StepDownButton.Click += (_, _) => MoveStep(1);
@@ -199,14 +198,17 @@ public partial class MainWindow : Window
         BindingLoadButton.Click += (_, _) => LoadBindingIntoWindow();
         BindingRemoveButton.Click += (_, _) => RemoveBinding();
         BindingKeyCapture.AddHandler(KeyDownEvent, OnBindingCaptureKeyDown, RoutingStrategies.Tunnel);
+        BindingKeyCapture.AddHandler(KeyUpEvent, (_, e) => { if (TryCaptureLoneModifier(e, out var k)) SetBindingKey(k, Modifiers.None); }, RoutingStrategies.Tunnel);
         BindingKeyCapture.PointerPressed += (_, _) => BindingKeyCapture.Focus();
         OpenAccessibilityButton.Click += (_, _) =>
             Updater.OpenInBrowser("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
         VersionText.Text = AppVersion.Display;
 
         KeyCapture.AddHandler(KeyDownEvent, OnCaptureKeyDown, RoutingStrategies.Tunnel);
+        KeyCapture.AddHandler(KeyUpEvent, (_, e) => { if (TryCaptureLoneModifier(e, out var k)) SetChosenKey(k, Modifiers.None); }, RoutingStrategies.Tunnel);
         KeyCapture.PointerPressed += (_, _) => KeyCapture.Focus();
         StepKeyCapture.AddHandler(KeyDownEvent, OnStepCaptureKeyDown, RoutingStrategies.Tunnel);
+        StepKeyCapture.AddHandler(KeyUpEvent, (_, e) => { if (TryCaptureLoneModifier(e, out var k)) SetStepKey(k, Modifiers.None); }, RoutingStrategies.Tunnel);
         StepKeyCapture.PointerPressed += (_, _) => StepKeyCapture.Focus();
 
         uiTimer.Tick += (_, _) => RefreshState();
@@ -235,6 +237,20 @@ public partial class MainWindow : Window
         if (AppVersion.IsUpdatable) _ = CheckForUpdateAsync(quiet: true);
         // Once after an in-app update, show what it brought.
         if (Program.JustUpdated) Dispatcher.UIThread.Post(async () => await ChangelogWindow.ShowAsync(this));
+    }
+
+    /// <summary>Every control in the line editor: a change to any of them applies to the line being edited.</summary>
+    void WireEditorChanges()
+    {
+        foreach (var box in new[] { StepTypeBox, StepClickButtonBox, StepClickTypeBox, StepClickAimBox, StepDragFromAimBox,
+                     StepDragToAimBox, StepDragButtonBox, StepForUnit })
+            box.SelectionChanged += (_, _) => EditorChanged();
+        foreach (var number in new[] { StepClickX, StepClickY, StepClickHold, StepClickVary, StepDragFromX, StepDragFromY,
+                     StepDragToX, StepDragToY, StepDragDuration, StepDragVary, StepKeyHold, StepKeyVary, StepWaitMs,
+                     StepWaitVary, StepForAmount, StepGoToLine })
+            number.ValueChanged += (_, _) => EditorChanged();
+        foreach (var check in new[] { StepModCtrl, StepModShift, StepModAlt, StepModMeta })
+            check.IsCheckedChanged += (_, _) => EditorChanged();
     }
 
     RunSession NewSession()
@@ -281,7 +297,7 @@ public partial class MainWindow : Window
         MouseSection.IsVisible = mode == AutomationMode.Clicks;
         DragSection.IsVisible = mode == AutomationMode.Drags;
         KeyboardSection.IsVisible = mode == AutomationMode.Keys;
-        MacroSection.IsVisible = LibrarySection.IsVisible = mode == AutomationMode.Macro;
+        MacroSection.IsVisible = mode == AutomationMode.Macro;
 
         ModeBox.IsEnabled = !busy;
         MouseSection.IsEnabled = DragSection.IsEnabled = KeyboardSection.IsEnabled = !busy;
@@ -289,20 +305,21 @@ public partial class MainWindow : Window
         OptionsCard.IsEnabled = !busy;
 
         PositionX.IsEnabled = PositionY.IsEnabled = PickButton.IsEnabled = PositionFixed.IsChecked == true;
-        ShowHold(PressBox, HoldLabel, HoldBox, HoldCustomRow, HoldCustom, HoldHalfNote);
-        ShowHold(StepPressBox, StepHoldLabel, StepHoldBox, StepHoldCustomRow, StepHoldCustom, StepHoldHalfNote);
         RepeatCount.IsEnabled = RepeatLimited.IsChecked == true;
         RepeatUnit.Text = mode == AutomationMode.Macro ? "passes" : "times";
         TimingTitle.Text = mode == AutomationMode.Macro ? "Repeat the macro" : "Timing";
 
         // Macro editing stays available while recording only for the Record button itself.
         bool canEditMacro = !busy;
-        int selected = StepList.SelectedIndex;
+        var selectedLines = SelectedLines();
+        if (busy) EndEditing();
         StepTypeBox.IsEnabled = StepAddButton.IsEnabled = canEditMacro;
-        StepReplaceButton.IsEnabled = canEditMacro && selected >= 0;
-        StepUpButton.IsEnabled = canEditMacro && selected > 0;
-        StepDownButton.IsEnabled = canEditMacro && selected >= 0 && selected < macro.Steps.Count - 1;
-        StepDeleteButton.IsEnabled = canEditMacro && selected >= 0;
+        StepUpButton.IsEnabled = canEditMacro && selectedLines.Count > 0 && selectedLines[0] > 0;
+        StepDownButton.IsEnabled = canEditMacro && selectedLines.Count > 0 && selectedLines[^1] < macro.Steps.Count - 1;
+        StepDeleteButton.IsEnabled = canEditMacro && selectedLines.Count > 0;
+        StepEditorTitle.Text = editingLine >= 0 ? "Editing line " + (editingLine + 1) + ":" : "Add:";
+        if (editingLine >= 0) StepEditorTitle.Foreground = EditingBrush;
+        else StepEditorTitle.ClearValue(TextBlock.ForegroundProperty);
         StepClearButton.IsEnabled = canEditMacro && macro.Steps.Count > 0;
         StepUndoButton.IsEnabled = canEditMacro && undoStack.Count > 0;
         StepRedoButton.IsEnabled = canEditMacro && redoStack.Count > 0;
@@ -327,9 +344,9 @@ public partial class MainWindow : Window
         StepWaitPanel.IsVisible = type == TypeWait;
         StepForPanel.IsVisible = type == TypeFor;
         StepGoToPanel.IsVisible = type == TypeGoTo;
-        bool clickAims = StepClickAimBox.SelectedIndex == 1;
+        bool clickAims = StepClickAimBox.SelectedIndex == 1, clickAtMouse = StepClickAimBox.SelectedIndex == 2;
         bool fromAims = StepDragFromAimBox.SelectedIndex == 1, toAims = StepDragToAimBox.SelectedIndex == 1;
-        StepClickSpotRow.IsVisible = !clickAims;
+        StepClickSpotRow.IsVisible = !clickAims && !clickAtMouse;
         StepClickCheckRow.IsVisible = clickAims;
         StepDragFromSpotRow.IsVisible = !fromAims;
         StepDragFromCheckRow.IsVisible = fromAims;
@@ -408,6 +425,8 @@ public partial class MainWindow : Window
         if (bindingsChanged) RebuildBindingRows();
 
         bool running = mainRun.IsRunning;
+        // While anything runs, screen checks look through the app's own windows (bug: a window over the target hid it).
+        WindowHider.RunExclusion = running || BindingsRunning > 0;
         long count = mainRun.Count;
         if (running != wasRunning || count != lastCount || bindingsChanged)
         {
@@ -617,7 +636,7 @@ public partial class MainWindow : Window
                 if (!notify) break;
                 trayHideTimer.Stop();
                 notifier.Show("Auto Clicker slowed down" + which,
-                    "Lag detected: " + session.LagReason + ". Running at half speed, and slower if it continues, until it clears.",
+                    "Lag detected: " + session.LagReason + ". Running at half speed, and slower if it continues (a quarter at most), until it clears.",
                     NotificationKind.Warning);
                 break;
 
@@ -670,7 +689,7 @@ public partial class MainWindow : Window
         Mode = Mode,
         Button = (ClickButton)Math.Clamp(ButtonBox.SelectedIndex, 0, 2),
         ClickCount = ClickTypeBox.SelectedIndex == 1 ? 2 : 1,
-        HoldMs = ReadHoldMs(PressBox, HoldBox, HoldCustom),
+        HoldMs = (int)Math.Clamp(Dec(ClickHoldMs), 0, ClickHold.MaxMs),
         FixedPosition = PositionFixed.IsChecked == true,
         X = (int)Dec(PositionX),
         Y = (int)Dec(PositionY),
@@ -687,7 +706,8 @@ public partial class MainWindow : Window
         IntervalMs = (double)(Dec(Hours) * 3600000m + Dec(Minutes) * 60000m + Dec(Seconds) * 1000m + Dec(Millis)),
         JitterMs = (int)Dec(Jitter),
         Repeat = RepeatLimited.IsChecked == true ? (long)Dec(RepeatCount) : 0,
-        LagCheck = LagCheckBox.IsChecked == true
+        LagCheck = LagCheckBox.IsChecked == true,
+        HumanLike = HumanLikeBox.IsChecked == true
     };
 
     /// <summary>Puts a saved setup back into the window's controls, to look at or change it.</summary>
@@ -696,7 +716,7 @@ public partial class MainWindow : Window
         ModeBox.SelectedIndex = (int)setup.Mode;
         ButtonBox.SelectedIndex = (int)setup.Button;
         ClickTypeBox.SelectedIndex = setup.ClickCount > 1 ? 1 : 0;
-        SetHold(PressBox, HoldBox, HoldCustom, setup.HoldMs);
+        SetValue(ClickHoldMs, Math.Clamp(setup.HoldMs, 0, ClickHold.MaxMs));
         PositionFixed.IsChecked = setup.FixedPosition;
         PositionCursor.IsChecked = !setup.FixedPosition;
         SetValue(PositionX, setup.X);
@@ -734,35 +754,8 @@ public partial class MainWindow : Window
         RepeatForever.IsChecked = setup.Repeat <= 0;
         if (setup.Repeat > 0) SetValue(RepeatCount, setup.Repeat);
         LagCheckBox.IsChecked = setup.LagCheck;
+        HumanLikeBox.IsChecked = setup.HumanLike;
     }
-
-    /// <summary>The reverse of <see cref="ReadHoldMs"/>: picks the preset that matches, or "Custom…".</summary>
-    static void SetHold(ComboBox press, ComboBox hold, NumericUpDown custom, int holdMs)
-    {
-        press.SelectedIndex = holdMs == ClickHold.HalfClickMs ? 1 : 0;
-        if (holdMs == ClickHold.HalfClickMs) return;
-        int preset = Array.IndexOf(ClickHold.ChoicesMs, holdMs);
-        hold.SelectedIndex = preset >= 0 ? preset : ClickHold.ChoicesMs.Length;
-        if (preset < 0) SetValue(custom, holdMs);
-    }
-
-    /// <summary>The hold dropdown's last entry, "Custom…", which takes the hold from a number box.</summary>
-    static bool IsCustomHold(ComboBox hold) => hold.SelectedIndex == ClickHold.ChoicesMs.Length;
-
-    /// <summary>The hold choices show only for a full click; the number box only for "Custom…".</summary>
-    static void ShowHold(ComboBox press, TextBlock label, ComboBox hold, Control customRow, NumericUpDown custom, TextBlock halfNote)
-    {
-        bool full = press.SelectedIndex == 0;
-        label.IsVisible = hold.IsVisible = full;
-        customRow.IsVisible = full && IsCustomHold(hold);
-        halfNote.IsVisible = ClickHold.IsHalf((int)Dec(custom));
-    }
-
-    /// <summary>Hold time picked in a Full/Half + hold pair of boxes; 0 for a half click.</summary>
-    static int ReadHoldMs(ComboBox press, ComboBox hold, NumericUpDown custom) =>
-        press.SelectedIndex == 1 ? ClickHold.HalfClickMs
-        : IsCustomHold(hold) ? (int)Math.Clamp(Dec(custom), 0, ClickHold.MaxCustomMs)
-        : ClickHold.ChoicesMs[Math.Clamp(hold.SelectedIndex, 0, ClickHold.ChoicesMs.Length - 1)];
 
     static Modifiers ReadModifiers(CheckBox ctrl, CheckBox shift, CheckBox alt, CheckBox meta)
     {
@@ -853,16 +846,28 @@ public partial class MainWindow : Window
         _ => null
     };
 
-    void RebuildStepRows(int selectIndex = -1)
+    /// <summary>Redraws the list from the macro, selecting <paramref name="select"/> (line indexes from 0).</summary>
+    void RebuildStepRows(IEnumerable<int>? select = null)
     {
         var blocks = MacroBlocks.Analyze(macro.Steps);
-        stepRows.Clear();
-        for (int i = 0; i < macro.Steps.Count; i++)
-            stepRows.Add(new StepRow(i + 1, blocks.Depth[i], macro.Steps[i].Describe(), macro.Steps[i].IsControl));
-
-        if (selectIndex >= 0 && selectIndex < stepRows.Count) StepList.SelectedIndex = selectIndex;
+        if (editingLine >= macro.Steps.Count) editingLine = -1;
+        bool was = selectingFromCode;
+        selectingFromCode = true;
+        try
+        {
+            stepRows.Clear();
+            for (int i = 0; i < macro.Steps.Count; i++)
+                stepRows.Add(new StepRow(i + 1, blocks.Depth[i], macro.Steps[i].Describe(), macro.Steps[i].IsControl, i == editingLine));
+            if (select != null) SelectLines(select);
+        }
+        finally
+        {
+            selectingFromCode = was;
+        }
         UpdateMacroSummary();
     }
+
+    void RebuildStepRows(int selectIndex) => RebuildStepRows(selectIndex >= 0 ? [selectIndex] : null);
 
     void UpdateMacroSummary()
     {
@@ -924,8 +929,10 @@ public partial class MainWindow : Window
                     (ClickButton)Math.Clamp(StepClickButtonBox.SelectedIndex, 0, 2),
                     StepClickTypeBox.SelectedIndex == 1 ? 2 : 1,
                     new PixelPoint((int)Dec(StepClickX), (int)Dec(StepClickY)),
-                    holdMs: ReadHoldMs(StepPressBox, StepHoldBox, StepHoldCustom));
+                    atCursor: StepClickAimBox.SelectedIndex == 2,
+                    holdMs: (int)Math.Clamp(Dec(StepClickHold), 0, ClickHold.MaxMs));
                 click.FromCheck = aims ? clickCheck!.Clone() : null;
+                click.VaryMs = (int)Dec(StepClickVary);
                 return click;
             }
 
@@ -940,6 +947,7 @@ public partial class MainWindow : Window
                     (int)Dec(StepDragDuration));
                 drag.FromCheck = fromAims ? dragFromCheck!.Clone() : null;
                 drag.ToCheck = toAims ? dragToCheck!.Clone() : null;
+                drag.VaryMs = (int)Dec(StepDragVary);
                 return drag;
             }
 
@@ -949,9 +957,11 @@ public partial class MainWindow : Window
                     validationMessage = "Click the key box in the editor and press a key first.";
                     return null;
                 }
-                return MacroStep.MakeKey(stepKey,
+                var key = MacroStep.MakeKey(stepKey,
                     ReadModifiers(StepModCtrl, StepModShift, StepModAlt, StepModMeta),
                     (int)Dec(StepKeyHold));
+                key.VaryMs = (int)Dec(StepKeyVary);
+                return key;
 
             case TypeElse:
                 return MacroStep.Make(StepKind.Else);
@@ -968,24 +978,23 @@ public partial class MainWindow : Window
                 return MacroStep.Make(StepKind.Stop);
 
             default:
-                return MacroStep.MakeWait((int)Dec(StepWaitMs));
+                var wait = MacroStep.MakeWait((int)Dec(StepWaitMs));
+                wait.VaryMs = (int)Dec(StepWaitVary);
+                return wait;
         }
     }
 
-    async System.Threading.Tasks.Task AddStepAsync(bool replaceSelected)
+    /// <summary>Add: a new line from the editor, below the selected line (or at the end). Ends any editing first.</summary>
+    async System.Threading.Tasks.Task AddStepAsync()
     {
         validationMessage = null;
-        int selected = StepList.SelectedIndex;
-        bool replacing = replaceSelected && selected >= 0 && selected < macro.Steps.Count;
+        EndEditing();
         int type = StepTypeBox.SelectedIndex;
 
         MacroStep? step;
         if (type is TypeIf or TypeElseIf or TypeWhile)
         {
-            // Replacing a line that has a condition starts from it; anything else starts fresh.
-            var existing = replacing ? macro.Steps[selected] : null;
-            step = await EditConditionAsync(type == TypeWhile ? StepKind.While : type == TypeIf ? StepKind.If : StepKind.ElseIf,
-                existing?.Condition != null ? existing : null);
+            step = await EditConditionAsync(type == TypeWhile ? StepKind.While : type == TypeIf ? StepKind.If : StepKind.ElseIf, null);
             if (step == null) return;
         }
         else
@@ -993,9 +1002,7 @@ public partial class MainWindow : Window
             step = BuildStepFromEditor();
             if (step == null) { UpdateControls(); return; }
         }
-
-        if (replacing) ReplaceStep(selected, step);
-        else InsertStep(step);
+        InsertStep(step);
     }
 
     /// <summary>
@@ -1018,73 +1025,214 @@ public partial class MainWindow : Window
     async System.Threading.Tasks.Task<MacroStep?> EditAimAsync(MacroStep? current) =>
         await CheckStepWindow.EditAsync(this, backend, current?.Clone(), aim: true);
 
+    // ---------------------------------------------------------------- editing a line in place
+
+    /// <summary>The line being edited (green), or -1. Editor changes apply to it as they're made.</summary>
+    int editingLine = -1;
+    /// <summary>Set while the editor is filled from a line, so filling it doesn't count as a change.</summary>
+    bool loadingEditor;
+    /// <summary>Whether this edit has been kept for Undo yet: one Undo takes back the whole edit.</summary>
+    bool editRemembered;
+    /// <summary>Set while the list's selection is changed from code, so it doesn't end the edit.</summary>
+    bool selectingFromCode;
+
+    /// <summary>The plain kinds of line a line being edited can be switched between in the type box.</summary>
+    static bool IsPlainType(int type) => type is TypeClick or TypeDrag or TypeKey or TypeWait or TypeGoTo or TypeStop;
+
     /// <summary>
-    /// Double-clicking an If, Else if or While opens its condition. Any other line is put in the
-    /// editor below, ready to change and Replace.
+    /// Double-clicking an If, Else if or While opens its condition. Any other line turns green and
+    /// goes into the editor below, where every change applies to it straight away, until another
+    /// line (or empty space in the list) is selected.
     /// </summary>
     async System.Threading.Tasks.Task EditSelectedStepAsync()
     {
         int selected = StepList.SelectedIndex;
         if (IsBusy || IsRecording || selected < 0 || selected >= macro.Steps.Count) return;
         var step = macro.Steps[selected];
-        switch (step.Kind)
+        if (step.Kind is StepKind.If or StepKind.ElseIf or StepKind.While)
         {
-            case StepKind.If or StepKind.ElseIf or StepKind.While:
-                StepTypeBox.SelectedIndex = step.Kind switch { StepKind.If => TypeIf, StepKind.ElseIf => TypeElseIf, _ => TypeWhile };
-                var changed = await EditConditionAsync(step.Kind, step);
-                if (changed != null) ReplaceStep(selected, changed);
-                break;
-            case StepKind.Click:
-                StepTypeBox.SelectedIndex = TypeClick;
-                StepClickButtonBox.SelectedIndex = (int)step.Button;
-                StepClickTypeBox.SelectedIndex = step.ClickCount > 1 ? 1 : 0;
-                SetValue(StepClickX, step.FromX);
-                SetValue(StepClickY, step.FromY);
-                SetHold(StepPressBox, StepHoldBox, StepHoldCustom, step.HoldMs);
-                if (step.FromCheck != null) clickCheck = step.FromCheck.Clone();
-                StepClickAimBox.SelectedIndex = step.FromCheck != null ? 1 : 0;
-                break;
-            case StepKind.Drag:
-                StepTypeBox.SelectedIndex = TypeDrag;
-                StepDragButtonBox.SelectedIndex = (int)step.Button;
-                SetValue(StepDragFromX, step.FromX);
-                SetValue(StepDragFromY, step.FromY);
-                SetValue(StepDragToX, step.ToX);
-                SetValue(StepDragToY, step.ToY);
-                SetValue(StepDragDuration, step.DurationMs);
-                if (step.FromCheck != null) dragFromCheck = step.FromCheck.Clone();
-                if (step.ToCheck != null) dragToCheck = step.ToCheck.Clone();
-                StepDragFromAimBox.SelectedIndex = step.FromCheck != null ? 1 : 0;
-                StepDragToAimBox.SelectedIndex = step.ToCheck != null ? 1 : 0;
-                break;
-            case StepKind.Key:
-                StepTypeBox.SelectedIndex = TypeKey;
-                stepKey = KeyMap.IsSupported(step.Key) ? step.Key : Key.None;
-                StepModCtrl.IsChecked = step.Modifiers.HasFlag(Modifiers.Control);
-                StepModShift.IsChecked = step.Modifiers.HasFlag(Modifiers.Shift);
-                StepModAlt.IsChecked = step.Modifiers.HasFlag(Modifiers.Alt);
-                StepModMeta.IsChecked = step.Modifiers.HasFlag(Modifiers.Meta);
-                SetValue(StepKeyHold, step.DurationMs);
-                UpdateKeyCaptureText();
-                break;
-            case StepKind.Wait:
-                StepTypeBox.SelectedIndex = TypeWait;
-                SetValue(StepWaitMs, step.DurationMs);
-                break;
-            case StepKind.For:
-                StepTypeBox.SelectedIndex = TypeFor;
-                StepForUnit.SelectedIndex = step.ForSeconds ? 1 : 0;
-                StepForAmount.Value = step.ForSeconds ? step.DurationMs / 1000m : step.Count;
-                break;
-            case StepKind.GoTo:
-                StepTypeBox.SelectedIndex = TypeGoTo;
-                StepGoToLine.Value = Math.Clamp(step.Line, 1, (int)StepGoToLine.Maximum);
-                break;
-            default:
-                return;
+            EndEditing();
+            var changed = await EditConditionAsync(step.Kind, step);
+            if (changed != null) ReplaceStep(selected, changed);
+            return;
         }
-        transientMessage = "Line " + (selected + 1) + " is in the editor below. Change it, then press Replace.";
+        if (step.Kind is not (StepKind.Click or StepKind.Drag or StepKind.Key or StepKind.Wait or StepKind.For
+            or StepKind.GoTo or StepKind.Stop)) return;   // Else and End lines have nothing to change
+
+        EndEditing();
+        LoadEditor(step);
+        editingLine = selected;
+        editRemembered = false;
+        RebuildStepRows([selected]);
+        validationMessage = null;
+        transientMessage = "Editing line " + (selected + 1) + ": changes below apply to it straight away. Select another line to finish.";
         UpdateControls();
+    }
+
+    /// <summary>Fills the editor from <paramref name="step"/>.</summary>
+    void LoadEditor(MacroStep step)
+    {
+        loadingEditor = true;
+        try
+        {
+            switch (step.Kind)
+            {
+                case StepKind.Click:
+                    StepTypeBox.SelectedIndex = TypeClick;
+                    StepClickButtonBox.SelectedIndex = (int)step.Button;
+                    StepClickTypeBox.SelectedIndex = step.ClickCount > 1 ? 1 : 0;
+                    SetValue(StepClickX, step.FromX);
+                    SetValue(StepClickY, step.FromY);
+                    SetValue(StepClickHold, Math.Clamp(step.HoldMs, 0, ClickHold.MaxMs));
+                    SetValue(StepClickVary, step.VaryMs);
+                    if (step.FromCheck != null) clickCheck = step.FromCheck.Clone();
+                    StepClickAimBox.SelectedIndex = step.FromCheck != null ? 1 : step.AtCursor ? 2 : 0;
+                    break;
+                case StepKind.Drag:
+                    StepTypeBox.SelectedIndex = TypeDrag;
+                    StepDragButtonBox.SelectedIndex = (int)step.Button;
+                    SetValue(StepDragFromX, step.FromX);
+                    SetValue(StepDragFromY, step.FromY);
+                    SetValue(StepDragToX, step.ToX);
+                    SetValue(StepDragToY, step.ToY);
+                    SetValue(StepDragDuration, step.DurationMs);
+                    SetValue(StepDragVary, step.VaryMs);
+                    if (step.FromCheck != null) dragFromCheck = step.FromCheck.Clone();
+                    if (step.ToCheck != null) dragToCheck = step.ToCheck.Clone();
+                    StepDragFromAimBox.SelectedIndex = step.FromCheck != null ? 1 : 0;
+                    StepDragToAimBox.SelectedIndex = step.ToCheck != null ? 1 : 0;
+                    break;
+                case StepKind.Key:
+                    StepTypeBox.SelectedIndex = TypeKey;
+                    stepKey = KeyMap.IsSupported(step.Key) ? step.Key : Key.None;
+                    StepModCtrl.IsChecked = step.Modifiers.HasFlag(Modifiers.Control);
+                    StepModShift.IsChecked = step.Modifiers.HasFlag(Modifiers.Shift);
+                    StepModAlt.IsChecked = step.Modifiers.HasFlag(Modifiers.Alt);
+                    StepModMeta.IsChecked = step.Modifiers.HasFlag(Modifiers.Meta);
+                    SetValue(StepKeyHold, step.DurationMs);
+                    SetValue(StepKeyVary, step.VaryMs);
+                    UpdateKeyCaptureText();
+                    break;
+                case StepKind.Wait:
+                    StepTypeBox.SelectedIndex = TypeWait;
+                    SetValue(StepWaitMs, step.DurationMs);
+                    SetValue(StepWaitVary, step.VaryMs);
+                    break;
+                case StepKind.For:
+                    StepTypeBox.SelectedIndex = TypeFor;
+                    StepForUnit.SelectedIndex = step.ForSeconds ? 1 : 0;
+                    StepForAmount.Value = step.ForSeconds ? step.DurationMs / 1000m : step.Count;
+                    break;
+                case StepKind.GoTo:
+                    StepTypeBox.SelectedIndex = TypeGoTo;
+                    StepGoToLine.Value = Math.Clamp(step.Line, 1, (int)StepGoToLine.Maximum);
+                    break;
+                case StepKind.Stop:
+                    StepTypeBox.SelectedIndex = TypeStop;
+                    break;
+            }
+        }
+        finally
+        {
+            loadingEditor = false;
+        }
+    }
+
+    /// <summary>
+    /// Something in the editor changed: while a line is being edited, it takes the change at once.
+    /// A plain line can become another plain kind (a Click into a Wait, say); a For stays a For.
+    /// Choosing a kind it can't become finishes the edit, and the editor is then for adding.
+    /// </summary>
+    void EditorChanged()
+    {
+        if (loadingEditor || editingLine < 0) return;
+        if (editingLine >= macro.Steps.Count) { EndEditing(); return; }
+        var old = macro.Steps[editingLine];
+        int type = StepTypeBox.SelectedIndex;
+        bool fits = old.Kind == StepKind.For ? type == TypeFor : IsPlainType(type);
+        if (!fits)
+        {
+            EndEditing();
+            UpdateControls();
+            return;
+        }
+
+        validationMessage = null;
+        var step = BuildStepFromEditor();
+        if (step == null) { UpdateControls(); return; }   // e.g. a screen check not set up yet; says so below
+
+        if (!editRemembered)
+        {
+            Remember("editing line " + (editingLine + 1));
+            editRemembered = true;
+        }
+        macro.Steps[editingLine] = step;
+        var blocks = MacroBlocks.Analyze(macro.Steps);
+        selectingFromCode = true;
+        try
+        {
+            stepRows[editingLine] = new StepRow(editingLine + 1, blocks.Depth[editingLine], step.Describe(), step.IsControl, IsEditing: true);
+            StepList.SelectedIndex = editingLine;
+        }
+        finally
+        {
+            selectingFromCode = false;
+        }
+        SaveCurrentMacro();
+        UpdateControls();
+    }
+
+    /// <summary>Finishes editing a line: it stops being green and the editor is for adding again.</summary>
+    void EndEditing()
+    {
+        if (editingLine < 0) return;
+        int line = editingLine;
+        editingLine = -1;
+        if (transientMessage?.StartsWith("Editing line", StringComparison.Ordinal) == true) transientMessage = null;
+        if (line < stepRows.Count && line < macro.Steps.Count)
+        {
+            var blocks = MacroBlocks.Analyze(macro.Steps);
+            var keep = SelectedLines();
+            selectingFromCode = true;
+            try
+            {
+                stepRows[line] = new StepRow(line + 1, blocks.Depth[line], macro.Steps[line].Describe(), macro.Steps[line].IsControl);
+                SelectLines(keep);
+            }
+            finally
+            {
+                selectingFromCode = false;
+            }
+        }
+    }
+
+    void OnStepSelectionChanged()
+    {
+        if (!selectingFromCode && editingLine >= 0 &&
+            (StepList.Selection.Count != 1 || StepList.SelectedIndex != editingLine))
+            EndEditing();
+        UpdateControls();
+    }
+
+    /// <summary>The selected lines, top to bottom.</summary>
+    List<int> SelectedLines() =>
+        StepList.Selection.SelectedIndexes.Where(i => i >= 0 && i < macro.Steps.Count).Distinct().Order().ToList();
+
+    void SelectLines(IEnumerable<int> lines)
+    {
+        bool was = selectingFromCode;
+        selectingFromCode = true;
+        try
+        {
+            StepList.Selection.Clear();
+            foreach (int line in lines)
+                if (line >= 0 && line < stepRows.Count) StepList.Selection.Select(line);
+            if (StepList.Selection.Count > 0) StepList.ScrollIntoView(StepList.Selection.SelectedIndex);
+        }
+        finally
+        {
+            selectingFromCode = was;
+        }
     }
 
     /// <summary>
@@ -1094,15 +1242,15 @@ public partial class MainWindow : Window
     void InsertStep(MacroStep step)
     {
         Remember(step.OpensBlock ? "adding " + MacroBlocks.Name(step.Kind) : "adding a line");
-        int selected = StepList.SelectedIndex;
-        int at = selected >= 0 && selected < macro.Steps.Count ? selected + 1 : macro.Steps.Count;
+        var selected = SelectedLines();
+        int at = selected.Count > 0 ? selected[^1] + 1 : macro.Steps.Count;
         var added = new List<MacroStep> { step };
         if (step.Closer is { } closer) added.Add(MacroStep.Make(closer));
 
         macro.Steps.InsertRange(at, added);
         int shift = added.Count;
         Macro.Renumber(macro.Steps, n => n > at ? n + shift : n);
-        RebuildStepRows(at);
+        RebuildStepRows([at]);
         SaveCurrentMacro();
         UpdateControls();
     }
@@ -1114,7 +1262,7 @@ public partial class MainWindow : Window
     /// </summary>
     void ReplaceStep(int index, MacroStep step)
     {
-        Remember("replacing line " + (index + 1));
+        Remember("changing line " + (index + 1));
         var old = macro.Steps[index];
         int oldEnd = old.OpensBlock ? MacroBlocks.Analyze(macro.Steps).End[index] : -1;
         macro.Steps[index] = step;
@@ -1127,48 +1275,79 @@ public partial class MainWindow : Window
                 Macro.Renumber(macro.Steps, n => n > index + 1 ? n + 1 : n);
             }
         }
-        RebuildStepRows(index);
+        RebuildStepRows([index]);
         SaveCurrentMacro();
         UpdateControls();
     }
 
+    /// <summary>Up and Down: the selected lines move one place, together.</summary>
     void MoveStep(int offset)
     {
-        int index = StepList.SelectedIndex;
-        int target = index + offset;
-        if (index < 0 || target < 0 || target >= macro.Steps.Count) return;
-        Remember("moving line " + (index + 1));
-
-        (macro.Steps[index], macro.Steps[target]) = (macro.Steps[target], macro.Steps[index]);
-        int a = index + 1, b = target + 1;
-        Macro.Renumber(macro.Steps, n => n == a ? b : n == b ? a : n);
-        RebuildStepRows(target);
-        SaveCurrentMacro();
-        UpdateControls();
+        var lines = SelectedLines();
+        if (lines.Count == 0) return;
+        if (offset < 0 && lines[0] > 0) MoveLines(lines, lines[0] - 1);
+        else if (offset > 0 && lines[^1] < macro.Steps.Count - 1) MoveLines(lines, lines[^1] + 2);
     }
 
     /// <summary>
-    /// Deletes the selected line. For an If, While or For (or its End line), the block's frame goes
+    /// Moves <paramref name="lines"/> (in their order) to just before old line <paramref name="before"/>
+    /// (0 to the line count), as dragging or Up and Down do. Go to lines keep pointing at the same lines.
+    /// </summary>
+    bool MoveLines(List<int> lines, int before)
+    {
+        int count = macro.Steps.Count;
+        var moving = new HashSet<int>(lines.Where(i => i >= 0 && i < count));
+        if (moving.Count == 0) return false;
+
+        var order = new List<int>(count);
+        int keptAbove = Enumerable.Range(0, Math.Clamp(before, 0, count)).Count(i => !moving.Contains(i));
+        var kept = Enumerable.Range(0, count).Where(i => !moving.Contains(i)).ToList();
+        order.AddRange(kept.Take(keptAbove));
+        order.AddRange(moving.Order());
+        order.AddRange(kept.Skip(keptAbove));
+        if (order.SequenceEqual(Enumerable.Range(0, count))) return false;   // dropped where they were
+
+        Remember(moving.Count == 1 ? "moving line " + (moving.First() + 1) : "moving " + moving.Count + " lines");
+        var newIndex = new int[count];
+        for (int i = 0; i < count; i++) newIndex[order[i]] = i;
+        var steps = order.Select(i => macro.Steps[i]).ToList();
+        macro.Steps.Clear();
+        macro.Steps.AddRange(steps);
+        // Line numbers are 1-based; one past the end stays one past the end.
+        Macro.Renumber(macro.Steps, n => n >= 1 && n <= count ? newIndex[n - 1] + 1 : n);
+        RebuildStepRows(moving.Select(i => newIndex[i]).Order());
+        SaveCurrentMacro();
+        UpdateControls();
+        return true;
+    }
+
+    /// <summary>
+    /// Deletes the selected lines. For an If, While or For (or its End line), the block's frame goes
     /// with it (Else if, Else and End lines too) and the lines inside move out a level.
     /// </summary>
     void DeleteStep()
     {
-        int index = StepList.SelectedIndex;
-        if (index < 0 || index >= macro.Steps.Count) return;
-        Remember("deleting line " + (index + 1));
+        var lines = SelectedLines();
+        if (lines.Count == 0) return;
+        EndEditing();
+        Remember(lines.Count == 1 ? "deleting line " + (lines[0] + 1) : "deleting " + lines.Count + " lines");
 
-        var remove = new SortedSet<int> { index };
+        var remove = new SortedSet<int>();
         var blocks = MacroBlocks.Analyze(macro.Steps);
-        var step = macro.Steps[index];
-        int opener = step.OpensBlock ? index
-            : step.Kind is StepKind.EndIf or StepKind.EndWhile or StepKind.EndFor ? blocks.Open[index]
-            : -1;
-        if (opener >= 0 && blocks.End[opener] >= 0)
+        foreach (int index in lines)
         {
-            remove.Add(opener);
-            for (int part = opener; part >= 0 && part != blocks.End[opener]; part = blocks.Next[part])
-                remove.Add(part);
-            remove.Add(blocks.End[opener]);
+            remove.Add(index);
+            var step = macro.Steps[index];
+            int opener = step.OpensBlock ? index
+                : step.Kind is StepKind.EndIf or StepKind.EndWhile or StepKind.EndFor ? blocks.Open[index]
+                : -1;
+            if (opener >= 0 && blocks.End[opener] >= 0)
+            {
+                remove.Add(opener);
+                for (int part = opener; part >= 0 && part != blocks.End[opener]; part = blocks.Next[part])
+                    remove.Add(part);
+                remove.Add(blocks.End[opener]);
+            }
         }
 
         // Every old line's new number; a removed line's jumps land on the line that follows it.
@@ -1184,14 +1363,142 @@ public partial class MainWindow : Window
         foreach (int i in remove.Reverse()) macro.Steps.RemoveAt(i);
         Macro.Renumber(macro.Steps, n => n >= 1 && n < newLine.Length ? newLine[n] : n);
         // The line above what was deleted stays selected, ready for the next edit there.
-        RebuildStepRows(Math.Min(Math.Max(0, remove.Min - 1), macro.Steps.Count - 1));
+        RebuildStepRows([Math.Min(Math.Max(0, remove.Min - 1), macro.Steps.Count - 1)]);
         SaveCurrentMacro();
         UpdateControls();
+    }
+
+    // ---------------------------------------------------------------- dragging lines
+
+    const double DragStartDistance = 6;
+    Point? pressPoint;
+    int pressLine = -1;
+    /// <summary>A press on a line that was already one of several selected: it alone gets selected on release, unless dragged.</summary>
+    bool selectOnRelease;
+    List<int>? draggedLines;
+    int dropBefore = -1;
+
+    /// <summary>The list line under <paramref name="source"/>, or -1 for empty space.</summary>
+    int LineAt(object? source)
+    {
+        for (var visual = source as Avalonia.Visual; visual != null && visual != StepList; visual = visual.GetVisualParent())
+            if (visual is ListBoxItem item) return StepList.IndexFromContainer(item);
+        return -1;
+    }
+
+    void OnStepPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(StepList);
+        if (!point.Properties.IsLeftButtonPressed) return;
+        pressLine = LineAt(e.Source);
+        pressPoint = point.Position;
+        selectOnRelease = false;
+        if (pressLine < 0)
+        {
+            // Clicking empty space under the lines finishes editing and clears the selection.
+            if (e.Source is Avalonia.Visual v && v.FindAncestorOfType<ScrollBar>() == null)
+            {
+                StepList.Selection.Clear();
+                EndEditing();
+                UpdateControls();
+            }
+            return;
+        }
+        // Pressing one of several selected lines keeps them all selected, so they can be dragged together.
+        bool plain = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Meta)) == 0;
+        if (plain && e.ClickCount == 1 && StepList.Selection.Count > 1 && StepList.Selection.IsSelected(pressLine))
+        {
+            selectOnRelease = true;
+            e.Handled = true;
+        }
+    }
+
+    void OnStepPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (pressPoint is not { } start || pressLine < 0 || IsBusy || IsRecording) return;
+        var point = e.GetCurrentPoint(StepList);
+        if (!point.Properties.IsLeftButtonPressed) { CancelLineDrag(); return; }
+        if (draggedLines == null)
+        {
+            var delta = point.Position - start;
+            if (Math.Abs(delta.X) < DragStartDistance && Math.Abs(delta.Y) < DragStartDistance) return;
+            var selected = SelectedLines();
+            draggedLines = selected.Contains(pressLine) ? selected : [pressLine];
+            e.Pointer.Capture(StepList);
+        }
+        ShowDropLine(point.Position);
+        e.Handled = true;
+    }
+
+    void OnStepPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        var lines = draggedLines;
+        int before = dropBefore;
+        bool single = selectOnRelease;
+        int pressed = pressLine;
+        CancelLineDrag();
+        if (lines != null)
+        {
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            if (before >= 0 && !MoveLines(lines, before)) SelectLines(lines);
+        }
+        else if (single && pressed >= 0)
+        {
+            SelectLines([pressed]);
+            UpdateControls();
+        }
+    }
+
+    void CancelLineDrag()
+    {
+        pressPoint = null;
+        pressLine = -1;
+        selectOnRelease = false;
+        draggedLines = null;
+        dropBefore = -1;
+        StepDropLine.IsVisible = false;
+    }
+
+    /// <summary>Works out where dragged lines would land and draws the blue line there; scrolls near the edges.</summary>
+    void ShowDropLine(Point at)
+    {
+        double rowHeight = 28;
+        var rows = new List<(int Index, double Top, double Bottom)>();
+        foreach (var container in StepList.GetRealizedContainers())
+        {
+            int index = StepList.IndexFromContainer(container);
+            if (index < 0 || !container.IsVisible) continue;
+            if (container.TranslatePoint(new Point(0, 0), StepList) is not { } top) continue;
+            rows.Add((index, top.Y, top.Y + container.Bounds.Height));
+            rowHeight = container.Bounds.Height;
+        }
+        if (rows.Count == 0) { dropBefore = -1; StepDropLine.IsVisible = false; return; }
+        rows.Sort((a, b) => a.Index.CompareTo(b.Index));
+
+        // Near the top or bottom edge, bring the next line into view so a drag can go further.
+        if (at.Y < rowHeight / 2 && rows[0].Index > 0) StepList.ScrollIntoView(rows[0].Index - 1);
+        else if (at.Y > StepList.Bounds.Height - rowHeight / 2 && rows[^1].Index < stepRows.Count - 1) StepList.ScrollIntoView(rows[^1].Index + 1);
+
+        var below = rows.FirstOrDefault(r => at.Y < (r.Top + r.Bottom) / 2);
+        double y;
+        if (below != default) { dropBefore = below.Index; y = below.Top; }
+        else { dropBefore = rows[^1].Index + 1; y = rows[^1].Bottom; }
+
+        double inset = 6;
+        if (StepList.TranslatePoint(new Point(inset, Math.Clamp(y, 1, StepList.Bounds.Height - 2)), StepDropLayer) is { } spot)
+        {
+            Canvas.SetLeft(StepDropLine, spot.X);
+            Canvas.SetTop(StepDropLine, spot.Y - 1.5);
+            StepDropLine.Width = Math.Max(20, StepList.Bounds.Width - inset * 2 - 12);
+            StepDropLine.IsVisible = true;
+        }
     }
 
     void ClearSteps()
     {
         if (macro.Steps.Count == 0) return;
+        EndEditing();
         Remember("clearing the macro");
         macro.Steps.Clear();
         macro.Name = null;
@@ -1221,6 +1528,7 @@ public partial class MainWindow : Window
     void Swap(List<MacroSnapshot> from, List<MacroSnapshot> to, string verb)
     {
         if (from.Count == 0 || IsBusy || IsRecording) return;
+        EndEditing();
         var snapshot = from[^1];
         from.RemoveAt(from.Count - 1);
         to.Add(Snapshot(snapshot.What));
@@ -1722,11 +2030,16 @@ public partial class MainWindow : Window
     void OnCaptureKeyDown(object? sender, KeyEventArgs e)
     {
         if (!TryCapture(e, out var key)) return;
+        SetChosenKey(key, ModifiersOf(e.KeyModifiers));
+    }
+
+    void SetChosenKey(Key key, Modifiers modifiers)
+    {
         chosenKey = key;
-        ModCtrl.IsChecked = e.KeyModifiers.HasFlag(KeyModifiers.Control);
-        ModShift.IsChecked = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        ModAlt.IsChecked = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-        ModMeta.IsChecked = e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        ModCtrl.IsChecked = modifiers.HasFlag(Modifiers.Control);
+        ModShift.IsChecked = modifiers.HasFlag(Modifiers.Shift);
+        ModAlt.IsChecked = modifiers.HasFlag(Modifiers.Alt);
+        ModMeta.IsChecked = modifiers.HasFlag(Modifiers.Meta);
         UpdateKeyCaptureText();
         UpdateControls();
     }
@@ -1734,33 +2047,70 @@ public partial class MainWindow : Window
     void OnStepCaptureKeyDown(object? sender, KeyEventArgs e)
     {
         if (!TryCapture(e, out var key)) return;
+        SetStepKey(key, ModifiersOf(e.KeyModifiers));
+    }
+
+    void SetStepKey(Key key, Modifiers modifiers)
+    {
         stepKey = key;
-        StepModCtrl.IsChecked = e.KeyModifiers.HasFlag(KeyModifiers.Control);
-        StepModShift.IsChecked = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        StepModAlt.IsChecked = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-        StepModMeta.IsChecked = e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        StepModCtrl.IsChecked = modifiers.HasFlag(Modifiers.Control);
+        StepModShift.IsChecked = modifiers.HasFlag(Modifiers.Shift);
+        StepModAlt.IsChecked = modifiers.HasFlag(Modifiers.Alt);
+        StepModMeta.IsChecked = modifiers.HasFlag(Modifiers.Meta);
         UpdateKeyCaptureText();
+        EditorChanged();
         UpdateControls();
     }
+
+    static Modifiers ModifiersOf(KeyModifiers keys)
+    {
+        var modifiers = Modifiers.None;
+        if (keys.HasFlag(KeyModifiers.Control)) modifiers |= Modifiers.Control;
+        if (keys.HasFlag(KeyModifiers.Shift)) modifiers |= Modifiers.Shift;
+        if (keys.HasFlag(KeyModifiers.Alt)) modifiers |= Modifiers.Alt;
+        if (keys.HasFlag(KeyModifiers.Meta)) modifiers |= Modifiers.Meta;
+        return modifiers;
+    }
+
+    /// <summary>
+    /// A Shift, Ctrl, Alt or Win pressed in a key box: if it's let go with no other key pressed
+    /// meanwhile, the modifier on its own is the key. Otherwise it's read off the key that follows.
+    /// </summary>
+    Key pendingModifier = Key.None;
 
     bool TryCapture(KeyEventArgs e, out Key key)
     {
         e.Handled = true;
         key = e.Key;
 
-        if (e.Key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift
-            or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
-            return false;   // wait for the real key; modifiers are read off it
+        if (KeyMap.ModifierOf(e.Key) != Modifiers.None)
+        {
+            pendingModifier = e.Key;
+            return false;   // a key may follow; if not, letting go of this one takes it alone
+        }
+        pendingModifier = Key.None;
 
         if (!KeyMap.IsSupported(e.Key))
         {
-            validationMessage = "That key isn't supported yet. Try a letter, number, arrow or function key.";
+            validationMessage = "That key isn't supported yet. Try a letter, number, arrow, function or modifier key.";
             UpdateControls();
             return false;
         }
 
         validationMessage = null;
         return true;
+    }
+
+    /// <summary>The key-up half of <see cref="TryCapture"/>: true when a modifier was tapped on its own.</summary>
+    bool TryCaptureLoneModifier(KeyEventArgs e, out Key key)
+    {
+        e.Handled = true;
+        key = pendingModifier;
+        bool lone = pendingModifier != Key.None && KeyMap.ModifierOf(e.Key) == KeyMap.ModifierOf(pendingModifier) &&
+                    KeyMap.IsSupported(pendingModifier);
+        pendingModifier = Key.None;
+        if (lone) validationMessage = null;
+        return lone;
     }
 
     void UpdateKeyCaptureText()
@@ -1946,12 +2296,13 @@ public partial class MainWindow : Window
     void OnBindingCaptureKeyDown(object? sender, KeyEventArgs e)
     {
         if (!TryCapture(e, out var key)) return;
+        SetBindingKey(key, ModifiersOf(e.KeyModifiers));
+    }
+
+    void SetBindingKey(Key key, Modifiers modifiers)
+    {
         bindingKey = key;
-        bindingModifiers = Modifiers.None;
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control)) bindingModifiers |= Modifiers.Control;
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) bindingModifiers |= Modifiers.Shift;
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Alt)) bindingModifiers |= Modifiers.Alt;
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Meta)) bindingModifiers |= Modifiers.Meta;
+        bindingModifiers = modifiers;
         UpdateBindingKeyText();
         UpdateControls();
     }
@@ -2062,14 +2413,30 @@ public partial class MainWindow : Window
         if (index >= 0 && index < count) combo.SelectedIndex = index;
     }
 
+    /// <summary>
+    /// The click hold, in ms. Before 3.2 it was a Full/Half choice plus a 20/35/50 ms or custom
+    /// preset; a half click (Press 1) becomes 0 ms.
+    /// </summary>
+    decimal LoadClickHoldMs()
+    {
+        decimal saved = settings.GetDecimal("ClickHoldMs", -1);
+        if (saved >= 0) return Math.Min(saved, ClickHold.MaxMs);
+        if (settings.GetInt("Press", 0) == 1) return 0;
+        return settings.GetInt("Hold", 0) switch
+        {
+            1 => 35,
+            2 => 50,
+            3 => Math.Clamp(settings.GetDecimal("HoldCustomMs", ClickHold.DefaultMs), 0, ClickHold.MaxMs),
+            _ => ClickHold.DefaultMs
+        };
+    }
+
     void LoadSettings()
     {
         SetIndex(ModeBox, settings.GetInt("Mode", 0), 4);
         SetIndex(ButtonBox, settings.GetInt("MouseButton", 0), 3);
         SetIndex(ClickTypeBox, settings.GetInt("ClickType", 0), 2);
-        SetIndex(PressBox, settings.GetInt("Press", 0), 2);
-        SetIndex(HoldBox, settings.GetInt("Hold", HoldBox.SelectedIndex), ClickHold.ChoicesMs.Length + 1);
-        SetValue(HoldCustom, settings.GetDecimal("HoldCustomMs", ClickHold.DefaultMs));
+        SetValue(ClickHoldMs, LoadClickHoldMs());
         PositionFixed.IsChecked = settings.GetBool("FixedPosition", false);
         PositionCursor.IsChecked = PositionFixed.IsChecked != true;
         SetValue(PositionX, settings.GetDecimal("X", 0));
@@ -2103,6 +2470,7 @@ public partial class MainWindow : Window
         SetIndex(HotkeyBox, settings.GetInt("Hotkey", 5), HotkeyChoices.Length);
         TopMostBox.IsChecked = settings.GetBool("TopMost", false);
         LagCheckBox.IsChecked = settings.GetBool("LagCheck", true);
+        HumanLikeBox.IsChecked = settings.GetBool("HumanLike", false);
         LagNotifyBox.IsChecked = settings.GetBool("LagNotify", true);
         SetValue(PickSecondsBox, Math.Clamp(settings.GetInt("PickSeconds", ScreenPicker.DefaultSeconds), ScreenPicker.MinSeconds, ScreenPicker.MaxSeconds));
         PickOnClickBox.IsChecked = settings.GetBool("PickOnClick", false);
@@ -2117,9 +2485,7 @@ public partial class MainWindow : Window
         settings.Set("Mode", ModeBox.SelectedIndex);
         settings.Set("MouseButton", ButtonBox.SelectedIndex);
         settings.Set("ClickType", ClickTypeBox.SelectedIndex);
-        settings.Set("Press", PressBox.SelectedIndex);
-        settings.Set("Hold", HoldBox.SelectedIndex);
-        settings.Set("HoldCustomMs", Dec(HoldCustom));
+        settings.Set("ClickHoldMs", Dec(ClickHoldMs));
         settings.Set("FixedPosition", PositionFixed.IsChecked == true);
         settings.Set("X", Dec(PositionX));
         settings.Set("Y", Dec(PositionY));
@@ -2145,6 +2511,7 @@ public partial class MainWindow : Window
         settings.Set("Hotkey", HotkeyBox.SelectedIndex);
         settings.Set("TopMost", TopMostBox.IsChecked == true);
         settings.Set("LagCheck", LagCheckBox.IsChecked == true);
+        settings.Set("HumanLike", HumanLikeBox.IsChecked == true);
         settings.Set("LagNotify", LagNotifyBox.IsChecked == true);
         settings.Set("PickSeconds", ScreenPicker.Seconds);
         settings.Set("PickOnClick", ScreenPicker.PickOnClick);

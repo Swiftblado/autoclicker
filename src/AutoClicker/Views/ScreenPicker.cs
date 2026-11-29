@@ -156,6 +156,34 @@ static class WindowHider
     }
 
     /// <summary>
+    /// While a run is going, every app window is left out of screen grabs (on Windows), so a
+    /// screen check sees what's underneath them. Otherwise a large or always-on-top Auto Clicker
+    /// window covering the target would hide it, and the check would never find it.
+    /// </summary>
+    public static bool RunExclusion
+    {
+        get => runExclusion;
+        set
+        {
+            if (runExclusion == value) return;
+            runExclusion = value;
+            ApplyRunExclusion();
+        }
+    }
+    static bool runExclusion;
+
+    /// <summary>Applies <see cref="RunExclusion"/> to every app window, including ones opened since.</summary>
+    public static void ApplyRunExclusion()
+    {
+        if (depth > 0) return;   // hidden for a pick; put back as it should be afterwards
+        foreach (var window in AppWindows()) ExcludeFromCapture(window, runExclusion);
+    }
+
+    static IReadOnlyList<Window> AppWindows() =>
+        (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Windows
+        ?? (IReadOnlyList<Window>)[];
+
+    /// <summary>
     /// Belt and braces on Windows: while hidden, the windows are also left out of screen grabs,
     /// so no dropper can read their pixels even if one lingers on screen for a moment.
     /// </summary>
@@ -186,7 +214,7 @@ static class WindowHider
             if (--depth > 0) return;
             foreach (var (window, position) in parked)
             {
-                ExcludeFromCapture(window, false);
+                ExcludeFromCapture(window, runExclusion);
                 if (window.IsVisible) window.Position = position;
             }
             // The topmost-most recent (a dialog, usually) gets the keyboard back.

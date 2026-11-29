@@ -119,10 +119,16 @@ public sealed class MacroStep
     public int FromY { get; set; }
 
     /// <summary>
-    /// Click only: how long each press is held, in ms. 0 is a half click. Macros saved before
-    /// this existed have no value, so they get the default full click.
+    /// Click only: how long each press is held, in ms (0 lets go at once). Macros saved before
+    /// this existed have no value, so they get the default.
     /// </summary>
     public int HoldMs { get; set; } = ClickHold.DefaultMs;
+
+    /// <summary>
+    /// Click, Key, Drag and Wait: the line's time (hold, drag length or wait) changes by up to this
+    /// many ms either way, at random, each time it runs. 0 keeps it exact.
+    /// </summary>
+    public int VaryMs { get; set; }
 
     // Drag / Move destination
     public int ToX { get; set; }
@@ -274,27 +280,26 @@ public sealed class MacroStep
         {
             case StepKind.Click:
                 string what = ClickCount > 1 ? "Double-click" : "Click";
-                if (ClickHold.IsHalf(HoldMs)) what = "Half " + what.ToLowerInvariant();
                 string where = FromCheck != null ? "on " + FromCheck.DescribeAim()
-                    : AtCursor ? "at the cursor" : Point(From);
-                string held = HoldMs > 0 ? ", held " + Time(HoldMs) : "";
+                    : AtCursor ? "where the mouse is" : Point(From);
+                string held = ", held " + Time(HoldMs) + PlusMinus();
                 return what + " " + Button.ToString().ToLowerInvariant() + " " + where + held;
 
             case StepKind.Drag:
                 return "Drag " + Button.ToString().ToLowerInvariant() + " " +
                        (FromCheck != null ? "from " + FromCheck.DescribeAim() : Point(From)) +
-                       " to " + (ToCheck != null ? ToCheck.DescribeAim() : Point(To)) + " over " + Time(DurationMs);
+                       " to " + (ToCheck != null ? ToCheck.DescribeAim() : Point(To)) + " over " + Time(DurationMs) + PlusMinus();
 
             case StepKind.Move:
                 return "Move cursor to " + Point(To);
 
             case StepKind.Key:
                 string keys = Modifiers == Modifiers.None ? "" : DescribeModifiers() + " + ";
-                string hold = DurationMs > 0 ? " (hold " + Time(DurationMs) + ")" : "";
+                string hold = DurationMs > 0 || VaryMs > 0 ? " (hold " + Time(DurationMs) + PlusMinus() + ")" : "";
                 return "Press " + keys + KeyMap.Name(Key) + hold;
 
             case StepKind.Wait:
-                return "Wait " + Time(DurationMs);
+                return "Wait " + Time(DurationMs) + PlusMinus();
 
             case StepKind.Check:
                 return "Look for " + DescribeLook();
@@ -391,6 +396,9 @@ public sealed class MacroStep
 
     static string Point(PixelPoint p) =>
         "(" + p.X.ToString(CultureInfo.InvariantCulture) + ", " + p.Y.ToString(CultureInfo.InvariantCulture) + ")";
+
+    /// <summary>" ± 50 ms" for a line with a random spread, or nothing.</summary>
+    string PlusMinus() => VaryMs > 0 ? " ± " + Time(VaryMs) : "";
 
     static string Time(int ms) =>
         ms >= 1000

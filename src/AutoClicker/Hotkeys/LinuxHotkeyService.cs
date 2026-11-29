@@ -40,6 +40,12 @@ sealed class LinuxHotkeyService : IHotkeyService
     public bool TryRegister(Key key, Modifiers modifiers, out string? error)
     {
         Unregister();
+        if (KeyMap.ModifierOf(key) != Modifiers.None)
+        {
+            // Grabbing a modifier here would take it away from every other app.
+            error = "a lone " + KeyMap.Name(key) + " key only works as a hotkey on Windows; add another key to it";
+            return false;
+        }
 
         if (!KeyMap.TryGet(key, out var codes))
         {

@@ -2,14 +2,15 @@
 
 A small, portable auto clicker and key presser for **Windows, macOS and Linux**. One app, nothing to install: download the file for your computer and open it.
 
-- **Mouse clicks**: left, right or middle button, single or double click, at the cursor or at a fixed spot (use **Pick** to grab a spot). A **full click** (the default) holds the button down for 20, 35 or 50 ms like a real press, or for any time from 0 to 1000 ms with **Custom…**; a **half click** lets go instantly, like a light tap on a touchpad. A custom hold under 17 ms (one frame at 60 fps) counts as a half click. The **?** next to the hold explains which apps and games register short clicks. Macro click steps have the same choice.
+- **Mouse clicks**: left, right or middle button, single or double click, at the cursor or at a fixed spot (use **Pick** to grab a spot). Each click holds the button down for the time you type, from 0 to 1000 ms (20 by default; 0 lets go at once). The **?** next to the hold explains which apps and games register short clicks. Macro click lines have the same box, and can also click wherever the mouse happens to be.
 - **Mouse drags**: hold a button down and glide from one point to another over a set time.
-- **Key presses**: any key, optionally with Ctrl, Shift, Alt/Option or Win/Cmd/Super, and a set hold time.
+- **Key presses**: any key, optionally with Ctrl, Shift, Alt/Option or Win/Cmd/Super, and a set hold time. Shift, Ctrl, Alt and Win work on their own too: tap one in the key box.
 - **Macros**: record what you do and replay it, or build one by hand from clicks, drags, key presses and waits, with **If / Else if / Else**, **While** and **For** blocks, **Go to line** and **Stop**. Ifs and Whiles test the screen for a color, a pattern of colors or an image, combined with **and**, **or** and **not**. Saved macros are listed in the app, and any of them can be downloaded as a `.json` file or imported from one.
 - **Timing**: an interval from 1 ms up to 24 hours, optional random variation (±ms), and either repeat until stopped or a set number of times.
-- **Global hotkey**: F6 by default (F1–F12 selectable) starts and stops it from any window.
+- **Global hotkey**: F6 by default (F1–F12, or a lone Shift, Ctrl or Alt on Windows) starts and stops it from any window.
 - **Key bindings**: save a setup (clicks, drags, key presses or a macro, with its timing) under a name and its own key or combination, like F7 or Ctrl+1; that key starts and stops it from any window. Turn on **Run alongside others** for bindings that may run at the same time; when two runs both need the mouse they take turns, so a click never lands in the middle of another run's click or drag. Bindings are kept in `bindings.json` next to the settings file.
-- **Lag protection**: with **Slow down when lagging** on (the default), it watches for your computer or the app you're automating falling behind, including a game or web page that stops redrawing under the cursor because it can't keep up with the clicks, halves the speed (quarters it when the app freezes outright) and keeps slowing while the lag lasts, then eases back one step every 3 seconds without lag, waiting 30 seconds before retrying the speed that caused it. It also watches the screen for a moment before the first click to learn what normal looks like. A system notification tells you when it slows down and when it's back to normal; turn off **Notify me when it slows down** to keep it quiet.
+- **Lag protection**: with **Slow down when lagging** on (the default), it watches for your computer or the app you're automating falling behind, including a game or web page that stops redrawing under the cursor because it can't keep up with the clicks, halves the speed (quarters it when the app freezes outright) and keeps slowing while the lag lasts, never below a quarter of the set speed, so a run never stalls; then eases back one step every 3 seconds without lag, waiting 30 seconds before retrying the speed that caused it. It also watches the screen for a moment before the first click to learn what normal looks like. A system notification tells you when it slows down and when it's back to normal; turn off **Notify me when it slows down** to keep it quiet.
+- **Human-like input** (under **Timing & options**): makes input look less machine-perfect while doing the same thing. Times vary a little and unevenly, never the same twice in a row; clicks land a pixel or two off the exact spot (still inside what a screen check found); and the cursor glides to each spot in a slight curve instead of jumping. It's meant to keep the changes small. It can't hide that the input comes from a program: anti-cheat that checks how input reaches the system can still tell, and automating a game may break its rules, so it's no guarantee against bans.
 - Settings are remembered between runs.
 - **What's new** under Options lists every version's changes (also in [CHANGELOG.md](CHANGELOG.md)); it opens by itself once after an in-app update.
 
@@ -32,8 +33,8 @@ Get the file for your machine from the [latest release](https://github.com/Swift
 
 ## Usage
 
-1. Choose **Mouse clicks** or **Key presses** and set the options.
-2. Set the interval under **Timing**.
+1. Choose what to automate next to **Automate** and set it up on the **Setup** tab.
+2. Set the interval on the **Timing & options** tab.
 3. Hover over your target (or switch to the target window) and press **F6**. Press **F6** again to stop.
 
 Clicking **Start** instead waits a few seconds first (3 by default; set **Start delay** under **Options**, 0 to start at once), so you can switch to the target window before it begins. **Pause** holds the run between steps, never halfway through a click or key press, and **Resume** carries on after the **Resume delay** (0 seconds by default). Hover over any control for a short explanation of what it does.
@@ -43,7 +44,7 @@ Clicking **Start** instead waits a few seconds first (3 by default; set **Start 
 Pick **Macro** from the dropdown, then either:
 
 - **Record**: press **Record**, wait for the 2-second countdown, do the thing, then press **F6** to finish. What you did is added to the list as steps. The key you use to stop isn't recorded.
-- **Build by hand**: choose a line type under **Add**, fill in the details (**Pick** grabs a screen position after a countdown) and press **Add**. The new line goes below the selected one (or at the end). Select a line to move, delete or **Replace** it; double-click one to load it into the editor. After a delete, the line above it is selected. **Undo** and **Redo** (Ctrl+Z and Ctrl+Y) take back any change to the lines, up to 100 of them, including Clear, recording and loading a saved macro.
+- **Build by hand**: choose a line type under **Add**, fill in the details (**Pick** grabs a screen position after a countdown) and press **Add**. The new line goes below the selected one (or at the end). **Double-click** a line to edit it: it turns green, and whatever you change in the editor applies to it straight away; select another line (or empty space in the list) to finish. **Drag** lines to move them: Shift- or Ctrl-click to pick several, and they move together in order, with a blue line showing where they'll land (**Up** and **Down** work too). **Delete** removes every selected line. Click, drag, key and wait lines have a **±** box: each time the line runs, its time is up to that much shorter or longer, at random. After a delete, the line above it is selected. **Undo** and **Redo** (Ctrl+Z and Ctrl+Y) take back any change to the lines, up to 100 of them, including Clear, recording and loading a saved macro.
 
 **Picking a spot on the screen** works the same everywhere (**Pick**, **Dropper**, **Pick & add**, **Drag area…**, **Capture from screen…**). The app's windows get out of the way, and a countdown next to the mouse shows the time left. When it runs out, the spot under the mouse is taken (a drag-a-box that hasn't been started is cancelled). **Time to pick a spot** under **Options** sets the time, from 1 to 60 seconds (3 by default). Turn on **A click picks right away** to pick with a left click instead of waiting. That click is held back from whatever is under the mouse.
 
@@ -61,7 +62,7 @@ Lines inside a block are indented, with a guide line per level, and blocks can g
 - **Go to line** carries on from another line. Jumping out of a loop ends it, and jumping into a block runs its lines as if its condition were true. Line numbers in Go to lines follow along when lines are moved, added or deleted.
 - **Stop macro** ends the whole run, like pressing Stop.
 
-Adding an If, While or For adds its End line too and selects it, so the next lines you add go inside. **Delete** on an If, While or For (or its End line) removes the block's frame (its Else if, Else and End lines too) and keeps the lines inside. Double-click an If, Else if or While to change its condition, or any other line to load it into the editor for **Replace**. A macro whose blocks don't match up says what's wrong above the list and won't start.
+Adding an If, While or For adds its End line too and selects it, so the next lines you add go inside. **Delete** on an If, While or For (or its End line) removes the block's frame (its Else if, Else and End lines too) and keeps the lines inside. Double-click an If, Else if or While to change its condition, or any other line to edit it in place. A macro whose blocks don't match up says what's wrong above the list and won't start.
 
 #### Conditions and screen checks
 
@@ -86,7 +87,7 @@ Each screen check has these settings:
 - **Where**: one point (colors only), an area (drag it out with **Drag area…** or type it in), or anywhere on screen. Smaller areas are faster.
 - **Tolerance**: how far each of red, green and blue may be off, 0–255 (default 10; 0 means exact). Images also tolerate up to 2% of their pixels not matching, so a blinking cursor or a small animation doesn't stop a match.
 
-**Test now** in the check's window runs it right away and tells you where it was found and how long the search took. macOS needs the Screen Recording permission for checks. On Linux they need X11.
+**Test now** in the check's window runs it right away and tells you where it was found and how long the search took. While anything runs, the app's own windows are left out of what screen checks see (on Windows), so a check finds its target even under the Auto Clicker window. macOS needs the Screen Recording permission for checks. On Linux they need X11.
 
 ### Key bindings
 

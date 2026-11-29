@@ -26,7 +26,7 @@ public enum LagChange
 /// it, when the target has frozen outright), and <see cref="GoodWindowsToSpeedUp"/> good ones in a
 /// row double it again, one step at a time. It remembers the speed that caused the lag, and
 /// waits much longer before trying that speed again, so it doesn't bounce in and out of lag.
-/// There's no floor on how slow it may go.
+/// It never goes below a quarter of the set speed (<see cref="MaxMultiplier"/>).
 /// </summary>
 public sealed class LagGovernor
 {
@@ -53,8 +53,11 @@ public sealed class LagGovernor
     const double SlowFactor = 2;
     const double FrozenSlowFactor = 4;
 
-    /// <summary>Stops the multiplier growing past what a double can schedule sensibly.</summary>
-    const double MaxMultiplier = 1e9;
+    /// <summary>
+    /// The slowest it ever goes: a quarter of the set speed. Past that a run looks stopped, and
+    /// lag that bad is better waited out at a crawl than turned into a gap of minutes.
+    /// </summary>
+    const double MaxMultiplier = 4;
 
     // A wake-up later than this is a sign the runner thread is being starved of CPU. Kept above
     // a 15.6 ms timer tick so coarse OS timers alone never count as lag.
@@ -186,6 +189,7 @@ public sealed class LagGovernor
                 windowsSinceSlowed = 0;
 
                 bool wasFull = multiplier <= 1;
+                if (multiplier >= MaxMultiplier) return LagChange.None;   // already as slow as it goes
                 multiplier = Math.Min(multiplier * (frozen ? FrozenSlowFactor : SlowFactor), MaxMultiplier);
                 Reason = reason;
                 return wasFull ? LagChange.Slowed : LagChange.SlowedFurther;
