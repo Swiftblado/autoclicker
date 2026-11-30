@@ -345,14 +345,21 @@ public sealed class MacroAction : IInputAction
                         break;
 
                     case StepKind.Click:
+                    {
+                        // A click where the mouse already is goes wherever the user put it.
+                        IDisposable? aside = null;
                         if (!step.AtCursor || step.FromCheck != null)
                         {
-                            human.MoveTo(backend, human.Spread(from, fromBox), cancel);
+                            var spot = human.Spread(from, fromBox);
+                            human.MoveTo(backend, spot, cancel);
                             human.Settle(cancel);
+                            aside = OwnWindows.StepAside(spot);
                         }
-                        backend.SendClick(step.Button, Math.Max(1, step.ClickCount),
-                            human.Vary(human.Spread(Math.Max(0, step.HoldMs), step.VaryMs)));
+                        using (aside)
+                            backend.SendClick(step.Button, Math.Max(1, step.ClickCount),
+                                human.Vary(human.Spread(Math.Max(0, step.HoldMs), step.VaryMs)));
                         break;
+                    }
 
                     case StepKind.Drag:
                         RunDrag(step.Button, human.Spread(from, fromBox), human.Spread(to, toBox),
@@ -375,6 +382,7 @@ public sealed class MacroAction : IInputAction
     {
         human.MoveTo(backend, from, cancel);
         human.Settle(cancel);
+        using var aside = OwnWindows.StepAside(from, to);
         backend.SendMouseButton(button, true);
         try
         {

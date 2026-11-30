@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.2.1 (November 30, 2026)
+
+- Fixed: a click aimed at an image (or any screen check) under the Auto Clicker window did nothing during a run, while Test now found it. The window hid the target for the run's first look, and the click then landed on the Auto Clicker window. Now screen checks see past the app's windows from the very first look, and when a click or drag would land on an Auto Clicker window, the app's windows step off the screen for that moment and come straight back (on Windows).
+- Fixed: starting a short run again and again (Repeat 1, say) could leave the app saying "Running · 0" with Start greyed out, after the run had already finished. Every start is now noticed, however quickly the run ends.
+- The Replace button is back in the macro editor: it puts the editor's settings in place of the selected line. It's hidden while a line is being edited (green), since those changes apply straight away.
+
 ## v3.2.0 (November 29, 2026)
 
 - Fixed: "Slow down when lagging" could stop a macro outright. During long lag it kept halving the speed every second, until the next pass was half an hour away. It now never goes below a quarter of the set speed, so a run keeps going and speeds back up when the lag clears.

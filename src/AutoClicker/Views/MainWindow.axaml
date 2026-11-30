@@ -234,6 +234,8 @@
                       </ComboBox>
                       <Button x:Name="StepAddButton" Content="Add" Width="70" Classes="accent"
                               ToolTip.Tip="Adds a new line with these settings below the selected line (or at the end). If, While and For come with their End line." />
+                      <Button x:Name="StepReplaceButton" Content="Replace" Width="86"
+                              ToolTip.Tip="Puts these settings in place of the selected line." />
                     </StackPanel>
 
                     <StackPanel x:Name="StepClickPanel" Spacing="6">

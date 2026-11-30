@@ -27,12 +27,15 @@ public sealed class MouseClickAction(
     {
         lock (InputGate.Lock)
         {
+            IDisposable? aside = null;
             if (useFixedPosition)
             {
-                human.MoveTo(backend, human.Spread(position), cancel);
+                var spot = human.Spread(position);
+                human.MoveTo(backend, spot, cancel);
                 human.Settle(cancel);
+                aside = OwnWindows.StepAside(spot);
             }
-            backend.SendClick(button, clickCount, human.Vary(holdMs));
+            using (aside) backend.SendClick(button, clickCount, human.Vary(holdMs));
         }
     }
 }
@@ -85,12 +88,14 @@ public sealed class DragAction(
         lock (InputGate.Lock)
         {
             var start = human.Spread(from);
+            var end = human.Spread(to);
             human.MoveTo(backend, start, cancel);
             human.Settle(cancel);
+            using var aside = OwnWindows.StepAside(start, end);
             backend.SendMouseButton(button, true);
             try
             {
-                Glide(backend, start, human.Spread(to), human.Vary(durationMs), cancel);
+                Glide(backend, start, end, human.Vary(durationMs), cancel);
             }
             finally
             {

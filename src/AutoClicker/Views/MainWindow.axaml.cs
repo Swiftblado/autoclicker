@@ -174,6 +174,7 @@ public partial class MainWindow : Window
 
         RecordButton.Click += (_, _) => ToggleRecording();
         StepAddButton.Click += async (_, _) => await AddStepAsync();
+        StepReplaceButton.Click += async (_, _) => await AddStepAsync(replaceSelected: true);
         StepList.DoubleTapped += async (_, _) => await EditSelectedStepAsync();
         StepUpButton.Click += (_, _) => MoveStep(-1);
         StepDownButton.Click += (_, _) => MoveStep(1);
@@ -217,6 +218,8 @@ public partial class MainWindow : Window
         recorder.Recorded += OnRecorded;
         trayHideTimer.Tick += (_, _) => { trayHideTimer.Stop(); notifier.Hide(); };
 
+        // A run's click aimed at a spot under this window moves the windows aside for it.
+        OwnWindows.Enabled = true;
         LoadSettings();
         LoadCurrentMacro();
         RefreshLibrary();
@@ -314,6 +317,9 @@ public partial class MainWindow : Window
         var selectedLines = SelectedLines();
         if (busy) EndEditing();
         StepTypeBox.IsEnabled = StepAddButton.IsEnabled = canEditMacro;
+        // While a line is being edited its changes apply as they're made, so Replace has nothing to do.
+        StepReplaceButton.IsVisible = editingLine < 0;
+        StepReplaceButton.IsEnabled = canEditMacro && selectedLines.Count == 1;
         StepUpButton.IsEnabled = canEditMacro && selectedLines.Count > 0 && selectedLines[0] > 0;
         StepDownButton.IsEnabled = canEditMacro && selectedLines.Count > 0 && selectedLines[^1] < macro.Steps.Count - 1;
         StepDeleteButton.IsEnabled = canEditMacro && selectedLines.Count > 0;
@@ -573,6 +579,10 @@ public partial class MainWindow : Window
         SaveSettings();
         BeforeRunStarts();
         mainRun.Start(setup, startLine: startLine);
+        // A short run can be over before the next status refresh, with the same count as the last
+        // one; without this the refresh would see nothing change and keep showing it as running.
+        wasRunning = true;
+        lastCount = -1;
         UpdateControls();
     }
 
@@ -602,6 +612,9 @@ public partial class MainWindow : Window
             trayHideTimer.Stop();
             notifier.Hide();
         }
+        // Before the run's first look, not at the next status refresh: a one-pass macro would
+        // otherwise look while this window still covers its target, find nothing and finish.
+        WindowHider.RunExclusion = true;
     }
 
     /// <summary>Stops a run (or tidies up after one that finished its repeat count).</summary>
@@ -984,17 +997,26 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Add: a new line from the editor, below the selected line (or at the end). Ends any editing first.</summary>
-    async System.Threading.Tasks.Task AddStepAsync()
+    /// <summary>
+    /// Add: a new line from the editor, below the selected line (or at the end). Replace: the
+    /// editor's settings in place of the one selected line. Ends any editing first.
+    /// </summary>
+    async System.Threading.Tasks.Task AddStepAsync(bool replaceSelected = false)
     {
         validationMessage = null;
         EndEditing();
+        var selectedLines = SelectedLines();
+        if (replaceSelected && selectedLines.Count != 1) return;
+        int selected = replaceSelected ? selectedLines[0] : -1;
         int type = StepTypeBox.SelectedIndex;
 
         MacroStep? step;
         if (type is TypeIf or TypeElseIf or TypeWhile)
         {
-            step = await EditConditionAsync(type == TypeWhile ? StepKind.While : type == TypeIf ? StepKind.If : StepKind.ElseIf, null);
+            // Replacing a line that has a condition starts from it; anything else starts fresh.
+            var existing = selected >= 0 ? macro.Steps[selected] : null;
+            step = await EditConditionAsync(type == TypeWhile ? StepKind.While : type == TypeIf ? StepKind.If : StepKind.ElseIf,
+                existing?.Condition != null ? existing : null);
             if (step == null) return;
         }
         else
@@ -1002,7 +1024,8 @@ public partial class MainWindow : Window
             step = BuildStepFromEditor();
             if (step == null) { UpdateControls(); return; }
         }
-        InsertStep(step);
+        if (selected >= 0 && selected < macro.Steps.Count) ReplaceStep(selected, step);
+        else InsertStep(step);
     }
 
     /// <summary>
