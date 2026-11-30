@@ -74,7 +74,26 @@ sealed class WindowsInputBackend : IInputBackend
     public PixelPoint GetCursorPosition() =>
         GetCursorPos(out var p) ? new PixelPoint(p.X, p.Y) : default;
 
-    public void SetCursorPosition(PixelPoint point) => SetCursorPos(point.X, point.Y);
+    /// <summary>
+    /// Moves the cursor as real mouse movement: games (Roblox among them) follow the mouse
+    /// through raw input, which SetCursorPos never produces, so after a bare SetCursorPos they
+    /// still think the mouse is where it was and a click there does nothing. SetCursorPos after
+    /// it is only a safety net that puts the cursor on the exact pixel either way.
+    /// </summary>
+    public void SetCursorPosition(PixelPoint point)
+    {
+        int left = GetSystemMetrics(SM_XVIRTUALSCREEN), top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int width = GetSystemMetrics(SM_CXVIRTUALSCREEN), height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (width > 1 && height > 1)
+        {
+            var move = MouseInput(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE_NOCOALESCE);
+            // Windows takes pixel = normalized × size / 65536, rounded down; rounding up here lands on it exactly.
+            move.U.mi.dx = (int)(((long)(point.X - left) * 65536 + width - 1) / width);
+            move.U.mi.dy = (int)(((long)(point.Y - top) * 65536 + height - 1) / height);
+            SendInput(1, [move], Marshal.SizeOf<INPUT>());
+        }
+        SetCursorPos(point.X, point.Y);
+    }
 
     public void Dispose() { }
 
@@ -92,6 +111,11 @@ sealed class WindowsInputBackend : IInputBackend
 
     const uint INPUT_MOUSE = 0;
     const uint INPUT_KEYBOARD = 1;
+    const uint MOUSEEVENTF_MOVE = 0x0001;
+    const uint MOUSEEVENTF_MOVE_NOCOALESCE = 0x2000;
+    const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+    const int SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79;
     const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     const uint MOUSEEVENTF_LEFTUP = 0x0004;
     const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
@@ -135,4 +159,7 @@ sealed class WindowsInputBackend : IInputBackend
 
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool SetCursorPos(int x, int y);
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int index);
 }

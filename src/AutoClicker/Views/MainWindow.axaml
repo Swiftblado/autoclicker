@@ -39,6 +39,18 @@
       </ComboBox>
     </StackPanel>
 
+    <!-- A newer version is out: a slim bar above the tabs, so it's seen without opening Timing & options. -->
+    <Border x:Name="UpdateBar" DockPanel.Dock="Top" IsVisible="False" CornerRadius="6" Padding="10,3,4,3" Margin="0,0,0,6"
+            Background="#1A3B82F6" BorderBrush="#3B82F6" BorderThickness="1">
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock x:Name="UpdateBarText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <Button x:Name="UpdateBarButton" Grid.Column="1" Content="Update now" Padding="10,2" Margin="8,0,0,0" Classes="accent"
+                ToolTip.Tip="Downloads the new version, swaps it in and restarts. Settings and macros are kept." />
+        <Button x:Name="UpdateBarClose" Grid.Column="2" Content="✕" Padding="8,2" Margin="4,0,0,0" Background="Transparent"
+                ToolTip.Tip="Hides this until the app is opened again. The Update button under Timing &amp; options still works." />
+      </Grid>
+    </Border>
+
     <!-- ================================================================ run controls -->
     <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,10,0,0">
       <Grid ColumnDefinitions="*,8,*,8,*">

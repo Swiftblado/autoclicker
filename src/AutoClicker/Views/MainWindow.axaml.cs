@@ -97,6 +97,8 @@ public partial class MainWindow : Window
     MacroStep? dragToCheck;
 
     UpdateInfo? availableUpdate;
+    /// <summary>The update bar's ✕ was pressed; it stays hidden until the app is opened again.</summary>
+    bool updateBarClosed;
     bool checkingForUpdate;
     double? updateProgress;   // null when no install is in progress
     Key chosenKey = Key.None;
@@ -191,6 +193,8 @@ public partial class MainWindow : Window
         LibraryImportButton.Click += async (_, _) => await ImportToLibraryAsync();
         StepForUnit.SelectionChanged += (_, _) => UpdateControls();
         UpdateButton.Click += async (_, _) => await OnUpdateClickedAsync();
+        UpdateBarButton.Click += async (_, _) => await OnUpdateClickedAsync();
+        UpdateBarClose.Click += (_, _) => { updateBarClosed = true; UpdateControls(); };
         WhatsNewButton.Click += async (_, _) => await ChangelogWindow.ShowAsync(this);
         BindingList.ItemsSource = bindingRows;
         BindingList.SelectionChanged += (_, _) => OnBindingSelected();
@@ -371,6 +375,14 @@ public partial class MainWindow : Window
             : checkingForUpdate ? "Checking…"
             : availableUpdate != null ? "Update to v" + AppVersion.Format(availableUpdate.Version)
             : "Check for updates";
+        UpdateBar.IsVisible = availableUpdate != null && !updateBarClosed && AppVersion.IsUpdatable;
+        if (availableUpdate != null)
+        {
+            UpdateBarText.Text = updateProgress is { } progress
+                ? "⬆ Updating to v" + AppVersion.Format(availableUpdate.Version) + "… " + (int)(progress * 100) + "%"
+                : "⬆ v" + AppVersion.Format(availableUpdate.Version) + " is ready";
+            UpdateBarButton.IsEnabled = UpdateButton.IsEnabled;
+        }
 
         LagNotifyBox.IsEnabled = LagCheckBox.IsChecked == true;
 
@@ -1231,9 +1243,18 @@ public partial class MainWindow : Window
 
     void OnStepSelectionChanged()
     {
-        if (!selectingFromCode && editingLine >= 0 &&
-            (StepList.Selection.Count != 1 || StepList.SelectedIndex != editingLine))
-            EndEditing();
+        // Finishing the edit rewrites the edited row, and the list can't take that while it's still
+        // updating its selection (clearing it from a click on empty space crashed the app), so
+        // it's done right after, if the selection still says so.
+        if (!selectingFromCode && editingLine >= 0)
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (editingLine >= 0 && (StepList.Selection.Count != 1 || StepList.SelectedIndex != editingLine))
+                {
+                    EndEditing();
+                    UpdateControls();
+                }
+            });
         UpdateControls();
     }
 

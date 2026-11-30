@@ -107,7 +107,7 @@ While paused, the line it's held at is selected in the list. Pausing also holds 
 
 ### Updating
 
-The app checks GitHub for a newer release when it opens. If there is one, the button under **Options** reads **Update to v…**; press it, confirm, and Auto Clicker downloads the new version for your system, swaps it in and restarts. Settings and macros are kept. If it can't replace itself (for example the folder isn't writable, or on macOS it's still running from Downloads), it says why and opens the download page instead.
+The app checks GitHub for a newer release when it opens. If there is one, a slim bar above the tabs says **v… is ready** (✕ hides it until next launch) and the button under **Timing & options** reads **Update to v…**; press **Update now** or that button, confirm, and Auto Clicker downloads the new version for your system, swaps it in and restarts. Settings and macros are kept. If it can't replace itself (for example the folder isn't writable, or on macOS it's still running from Downloads), it says why and opens the download page instead.
 
 On macOS, the Accessibility permission is tied to the exact copy of the app, so after an update you need to switch Auto Clicker off and back on under **System Settings → Privacy & Security → Accessibility**. The app shows a banner with a button that opens that page.
 

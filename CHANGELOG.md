@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.2.2 (November 30, 2026)
+
+- Fixed: clicks and drags did nothing in games such as Roblox. The cursor was put in place without real mouse movement, which games that follow the mouse through raw input never see, so they still thought the mouse was where it was before and ignored the click. The cursor now moves as real mouse movement (on Windows). This is why clicks aimed at an image "couldn't find" it: the image was found, but the game ignored the click.
+- Fixed: double-clicking empty space in the macro list while editing a line closed the app. It now just finishes the edit.
+- When a newer version is out, a slim bar above the tabs says so, with "Update now" and ✕ to hide it until the app is opened again.
+
 ## v3.2.1 (November 30, 2026)
 
 - Fixed: a click aimed at an image (or any screen check) under the Auto Clicker window did nothing during a run, while Test now found it. The window hid the target for the run's first look, and the click then landed on the Auto Clicker window. Now screen checks see past the app's windows from the very first look, and when a click or drag would land on an Auto Clicker window, the app's windows step off the screen for that moment and come straight back (on Windows).
