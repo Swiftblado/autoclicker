@@ -259,7 +259,7 @@ sealed class CheckStepWindow : Window
     /// <summary>Keeps the whole window, buttons included, inside the screen's working area.</summary>
     void FitOnScreen()
     {
-        if (WindowHider.IsHiding) return;
+        if (WindowHider.IsHiding || Position.X <= -10000 || Position.Y <= -10000) return;   // parked away; nothing to fit
         var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
         if (screen == null) return;
         var area = screen.WorkingArea;
@@ -563,9 +563,14 @@ sealed class CheckStepWindow : Window
         PixelRect? chosen = null;
         var grabbed = await WithWindowsHidden(async () =>
         {
-            chosen = await AreaSelector.SelectAsync(owner, backend, "Drag a box around what to look for.");
+            ScreenImage? early = null;
+            // Grabbed while the overlay still covers the screen, so the mouse never gets back to the
+            // app underneath first: no hover effect it would show can end up in the picture.
+            chosen = await AreaSelector.SelectAsync(owner, backend, "Drag a box around what to look for.",
+                box => { if (box.Width <= ImageTemplate.MaxSide && box.Height <= ImageTemplate.MaxSide) early = ScreenCapture.Grab(box); });
             if (chosen is not { } r || r.Width > ImageTemplate.MaxSide || r.Height > ImageTemplate.MaxSide) return null;
-            // The overlay has to be gone from the screen before the grab, or it's in the picture.
+            if (early != null) return early;
+            // Where the overlay can't be seen through, it has to be gone from the screen before the grab.
             await Task.Delay(250);
             return ScreenCapture.Grab(r);
         });
@@ -614,16 +619,29 @@ sealed class CheckStepWindow : Window
         testResult.Text = "Looking…";
 
         var template = image;
-        var (found, ms) = await WithWindowsHidden(async () =>
+        Found? found;
+        long ms;
+        // One test at a time: a second click while one is looking used to catch the windows on
+        // their way back and fling this one to the corner of the screen.
+        testButton.IsEnabled = false;
+        ToolTip.SetIsOpen(testButton, false);   // a tooltip is a window of its own and would be in the picture
+        try
         {
-            await Task.Delay(250);   // let the windows vanish before looking
-            return await Task.Run(() =>
+            using (WindowHider.HideFromGrabs())
             {
-                var clock = Stopwatch.StartNew();
-                var result = ScreenCheck.Find(step, template, measure: aim);
-                return (result, clock.ElapsedMilliseconds);
-            });
-        });
+                await Task.Delay(250);   // let the windows leave the picture before looking
+                (found, ms) = await Task.Run(() =>
+                {
+                    var clock = Stopwatch.StartNew();
+                    var result = ScreenCheck.Find(step, template, measure: aim);
+                    return (result, clock.ElapsedMilliseconds);
+                });
+            }
+        }
+        finally
+        {
+            testButton.IsEnabled = true;
+        }
         if (found is not { } hit)
             testResult.Text = "Not found right now (looked for " + ms + " ms).";
         else if (aim)

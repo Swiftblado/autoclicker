@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.2.3 (December 1, 2026)
+
+- Fixed: picking a spot, a color (Dropper) or an image (Capture from screen…) let the mouse reach the app underneath, so its hover effects (a button lighting up, a tooltip) could change what was picked. Now an invisible pane covers the screen while you pick: the app underneath sees no hover and no clicks, and keeps the keyboard. The color or image is taken while the pane is still there, so it shows the screen exactly as it was (on Windows).
+- Fixed: pressing Test now several times in a row could throw its window to the top-left corner of the screen. Test now no longer moves any windows: they stay put and are only left out of the picture (on Windows), and the button waits until one test is done before taking another.
+
 ## v3.2.2 (November 30, 2026)
 
 - Fixed: clicks and drags did nothing in games such as Roblox. The cursor was put in place without real mouse movement, which games that follow the mouse through raw input never see, so they still thought the mouse was where it was before and ignored the click. The cursor now moves as real mouse movement (on Windows). This is why clicks aimed at an image "couldn't find" it: the image was found, but the game ignored the click.

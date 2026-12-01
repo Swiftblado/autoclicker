@@ -39,6 +39,8 @@ static class ScreenPicker
     {
         using var hidden = WindowHider.Hide();
         var bubble = new TimerBubble();
+        // Over the screen before the countdown shows, so the bubble sits on top of it.
+        using var glass = ScreenGlass.Cover(bubble.Screens.All);
         PixelPoint? clickedAt = null;
         using var catcher = PickOnClick
             ? ClickCatcher.Start(at => Dispatcher.UIThread.Post(() => clickedAt ??= at))
@@ -49,6 +51,8 @@ static class ScreenPicker
         try
         {
             bubble.Show();
+            ScreenGlass.Prepare(bubble);
+            ScreenGlass.LeaveOutOfGrabs(bubble);
             while (clickedAt == null && clock.ElapsedMilliseconds < total)
             {
                 var at = backend.GetCursorPosition();
@@ -67,8 +71,9 @@ static class ScreenPicker
         await Task.Delay(80);
         var picked = clickedAt ?? backend.GetCursorPosition();
         live?.Invoke(picked);
-        // Read the color now, while the windows are still hidden. Once this returns they're back,
-        // and a read at the same spot could see the app's own window instead of what's under it.
+        // Read the color now, while the windows are still hidden (and the glass still keeps the
+        // mouse off the app underneath). Once this returns they're back, and a read at the same
+        // spot could see the app's own window instead of what's under it.
         return new PickResult(picked, ScreenCapture.ColorAt(picked));
     }
 
@@ -175,7 +180,7 @@ static class WindowHider
     /// <summary>Applies <see cref="RunExclusion"/> to every app window, including ones opened since.</summary>
     public static void ApplyRunExclusion()
     {
-        if (depth > 0) return;   // hidden for a pick; put back as it should be afterwards
+        if (depth > 0 || grabDepth > 0) return;   // hidden for a pick or a test; put back as it should be afterwards
         foreach (var window in AppWindows()) ExcludeFromCapture(window, runExclusion);
     }
 
@@ -187,21 +192,40 @@ static class WindowHider
     /// Belt and braces on Windows: while hidden, the windows are also left out of screen grabs,
     /// so no dropper can read their pixels even if one lingers on screen for a moment.
     /// </summary>
-    static void ExcludeFromCapture(Window window, bool exclude)
+    static void ExcludeFromCapture(Window window, bool exclude) => ScreenGlass.LeaveOutOfGrabs(window, exclude);
+
+    /// <summary>
+    /// For a quick look at the screen (Test now). On Windows the windows stay where they are and
+    /// are only left out of the grab, so nothing moves; elsewhere this is <see cref="Hide"/>.
+    /// </summary>
+    public static IDisposable HideFromGrabs()
     {
-        if (!OperatingSystem.IsWindows()) return;
-        try
+        if (OperatingSystem.IsWindows())
         {
-            var handle = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-            if (handle != IntPtr.Zero) SetWindowDisplayAffinity(handle, exclude ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+            var windows = AppWindows().Where(w => w.IsVisible).ToList();
+            if (windows.All(w => ScreenGlass.LeaveOutOfGrabs(w)))
+            {
+                grabDepth++;
+                return new GrabRestorer();
+            }
+            foreach (var window in windows) ExcludeFromCapture(window, runExclusion);
         }
-        catch (Exception) { /* older Windows: moving the window away is enough */ }
+        return Hide();
     }
+    static int grabDepth;
 
-    const uint WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11;
+    sealed class GrabRestorer : IDisposable
+    {
+        bool done;
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
+        public void Dispose()
+        {
+            if (done) return;
+            done = true;
+            if (--grabDepth > 0 || depth > 0) return;   // still needed, or a Hide puts it back later
+            foreach (var window in AppWindows()) ExcludeFromCapture(window, runExclusion);
+        }
+    }
 
     sealed class Restorer : IDisposable
     {
@@ -214,7 +238,7 @@ static class WindowHider
             if (--depth > 0) return;
             foreach (var (window, position) in parked)
             {
-                ExcludeFromCapture(window, runExclusion);
+                ExcludeFromCapture(window, runExclusion || grabDepth > 0);
                 if (window.IsVisible) window.Position = position;
             }
             // The topmost-most recent (a dialog, usually) gets the keyboard back.

@@ -380,16 +380,25 @@ sealed class ConditionWindow : Window
         var condition = root.Clone();
         bool holds;
         long ms;
-        using (WindowHider.Hide())
+        testButton.IsEnabled = false;   // one test at a time (see CheckStepWindow)
+        ToolTip.SetIsOpen(testButton, false);   // a tooltip is a window of its own and would be in the picture
+        try
         {
-            await Task.Delay(250);   // let the windows leave the screen before looking
-            (holds, ms) = await Task.Run(() =>
+            using (WindowHider.HideFromGrabs())
             {
-                var clock = Stopwatch.StartNew();
-                bool result = condition.Evaluate(check =>
-                    ScreenCheck.Find(check, check.Target == CheckTarget.Image ? ImageTemplate.FromBase64(check.ImagePng) : null) != null);
-                return (result, clock.ElapsedMilliseconds);
-            });
+                await Task.Delay(250);   // let the windows leave the picture before looking
+                (holds, ms) = await Task.Run(() =>
+                {
+                    var clock = Stopwatch.StartNew();
+                    bool result = condition.Evaluate(check =>
+                        ScreenCheck.Find(check, check.Target == CheckTarget.Image ? ImageTemplate.FromBase64(check.ImagePng) : null) != null);
+                    return (result, clock.ElapsedMilliseconds);
+                });
+            }
+        }
+        finally
+        {
+            testButton.IsEnabled = true;
         }
         string what = isWhile ? "the loop would go round" : "its lines would run";
         testResult.Text = (holds ? "True right now: " + what : "False right now: " + (isWhile ? "the loop would be skipped" : "its lines would be skipped")) +
@@ -399,7 +408,7 @@ sealed class ConditionWindow : Window
     /// <summary>Keeps the whole window, buttons included, inside the screen's working area.</summary>
     void FitOnScreen()
     {
-        if (WindowHider.IsHiding) return;
+        if (WindowHider.IsHiding || Position.X <= -10000 || Position.Y <= -10000) return;   // parked away; nothing to fit
         var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
         if (screen == null) return;
         var area = screen.WorkingArea;

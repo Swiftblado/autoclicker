@@ -22,9 +22,14 @@ static class AreaSelector
     /// <summary>
     /// Shows the overlay and waits for a box. Null if cancelled with Esc or a right-click.
     /// The caller hides its own windows first if they'd be in the way.
+    /// <paramref name="whileCovered"/>, if given, runs with the box just before the overlay goes,
+    /// but only where screen grabs see through the overlay (Windows): a grab made there shows the
+    /// screen exactly as it was, before the mouse gets back to the app underneath and wakes up
+    /// its hover effects.
     /// </summary>
-    public static async Task<PixelRect?> SelectAsync(Window owner, IInputBackend backend, string hint)
+    public static async Task<PixelRect?> SelectAsync(Window owner, IInputBackend backend, string hint, Action<PixelRect>? whileCovered = null)
     {
+        bool seeThrough = false;
         var done = new TaskCompletionSource<PixelRect?>();
         var overlays = new List<Window>();
         bool finished = false;
@@ -40,6 +45,7 @@ static class AreaSelector
             if (finished) return;
             finished = true;
             countdown.Stop();
+            if (result is { } box && seeThrough) whileCovered?.Invoke(box);
             foreach (var overlay in overlays) overlay.Close();
             done.TrySetResult(result);
         }
@@ -87,6 +93,7 @@ static class AreaSelector
             {
                 SystemDecorations = SystemDecorations.None,
                 Topmost = true,
+                ShowActivated = !OperatingSystem.IsWindows(),
                 ShowInTaskbar = false,
                 CanMinimize = false,
                 CanResize = false,
@@ -148,6 +155,7 @@ static class AreaSelector
         {
             double left = (total - clock.ElapsedMilliseconds) / 1000;
             if (left <= 0 && !dragging) { Finish(null); return; }
+            if (seeThrough && ScreenGlass.EscapeDown()) { Finish(null); return; }
             var cursor = backend.GetCursorPosition();
             foreach (var (window, bubble, text) in timers)
             {
@@ -164,8 +172,14 @@ static class AreaSelector
         };
         countdown.Start();
         foreach (var overlay in overlays) overlay.Show();
-        // Give the screen under the mouse the keyboard, so Esc works straight away.
-        Dispatcher.UIThread.Post(() => (overlays.FirstOrDefault(o => o.IsPointerOver) ?? overlays[0]).Activate());
+        // On Windows the overlay never takes the keyboard (the app underneath stays active, as it
+        // was) and is left out of screen grabs; Esc is then read straight from the keyboard.
+        seeThrough = true;
+        foreach (var overlay in overlays)
+            if (!ScreenGlass.Prepare(overlay) || !ScreenGlass.LeaveOutOfGrabs(overlay)) seeThrough = false;
+        // Otherwise give the screen under the mouse the keyboard, so Esc works straight away.
+        if (!seeThrough)
+            Dispatcher.UIThread.Post(() => (overlays.FirstOrDefault(o => o.IsPointerOver) ?? overlays[0]).Activate());
         return await done.Task;
     }
 }
