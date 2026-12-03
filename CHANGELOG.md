@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.2.4 (December 3, 2026)
+
+- Fixed (macOS): the app could say Accessibility was off while it was switched on in System Settings. macOS ties that permission to the app's signature, and every version used to be signed differently, so the switch you'd turned on belonged to an older copy, and switching it off and on didn't help. The banner's new **Fix permission** button clears the old entry, has macOS ask again for this copy, and opens the list so you can switch it on. Releases are now meant to be signed with one fixed certificate of the project's own, so later updates keep the permission.
+- Fixed (macOS): updating sent you to the GitHub page when the app had been opened straight from Downloads (macOS runs such apps from a hidden, read-only copy). The update now goes where the app really is, or into Applications if that folder can't be written to, and restarts as usual.
+
 ## v3.2.3 (December 1, 2026)
 
 - Fixed: picking a spot, a color (Dropper) or an image (Capture from screen…) let the mouse reach the app underneath, so its hover effects (a button lighting up, a tooltip) could change what was picked. Now an invisible pane covers the screen while you pick: the app underneath sees no hover and no clicks, and keeps the keyboard. The color or image is taken while the pane is still there, so it shows the screen exactly as it was (on Windows).

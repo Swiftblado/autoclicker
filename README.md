@@ -28,7 +28,7 @@ Get the file for your machine from the [latest release](https://github.com/Swift
 ### First run
 
 - **Windows** — SmartScreen warns about unsigned apps. Click **More info → Run anyway**.
-- **macOS** — unzip and drag the app to Applications, then open it. It isn't notarized by Apple, so the first time macOS refuses: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Auto Clicker (on macOS 14 and older, right-clicking the app and choosing **Open** also works). macOS then needs Accessibility permission: **System Settings → Privacy & Security → Accessibility**, switch Auto Clicker on, then quit and reopen the app. No app can send clicks or keys without that permission; Auto Clicker shows a banner until it's granted.
+- **macOS** — unzip and drag the app to Applications, then open it. It isn't notarized by Apple, so the first time macOS refuses: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Auto Clicker (on macOS 14 and older, right-clicking the app and choosing **Open** also works). macOS then needs Accessibility permission: **System Settings → Privacy & Security → Accessibility**, switch Auto Clicker on. No app can send clicks or keys without that permission; Auto Clicker shows a banner until it's granted. If the switch already looks on but the banner stays, press **Fix permission** in the banner: an older copy of the app held that switch, and this clears it so you can switch on this one.
 - **Linux** — unpack, then either run `./install.sh` (adds it to your applications menu) or run `./AutoClicker` directly. Needs an **Xorg** session and `libX11`/`libXtst` (installed by default on most desktops).
 
 ## Usage
@@ -107,9 +107,9 @@ While paused, the line it's held at is selected in the list. Pausing also holds 
 
 ### Updating
 
-The app checks GitHub for a newer release when it opens. If there is one, a slim bar above the tabs says **v… is ready** (✕ hides it until next launch) and the button under **Timing & options** reads **Update to v…**; press **Update now** or that button, confirm, and Auto Clicker downloads the new version for your system, swaps it in and restarts. Settings and macros are kept. If it can't replace itself (for example the folder isn't writable, or on macOS it's still running from Downloads), it says why and opens the download page instead.
+The app checks GitHub for a newer release when it opens. If there is one, a slim bar above the tabs says **v… is ready** (✕ hides it until next launch) and the button under **Timing & options** reads **Update to v…**; press **Update now** or that button, confirm, and Auto Clicker downloads the new version for your system, swaps it in and restarts. Settings and macros are kept. On macOS this works even when the app was opened straight from Downloads (the update goes where the app really is), and if that folder can't be written to, the new version goes in Applications. Only if nothing can be written anywhere does it open the download page instead.
 
-On macOS, the Accessibility permission is tied to the exact copy of the app, so after an update you need to switch Auto Clicker off and back on under **System Settings → Privacy & Security → Accessibility**. The app shows a banner with a button that opens that page.
+On macOS, the Accessibility permission is tied to the app's signature. Releases are signed with the project's own certificate, so updates keep the permission; if a banner still asks for it (for example on the first update from an older version), press **Fix permission** in the banner and switch Auto Clicker on in the list that opens.
 
 Builds you make yourself are marked "development build" and don't update.
 

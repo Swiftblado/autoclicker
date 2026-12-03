@@ -22,10 +22,18 @@ iconutil -c icns "$repo_root/packaging/icons/AutoClicker.iconset" \
 sed "s/__VERSION__/$version/g" "$repo_root/packaging/macos/Info.plist" \
     > "$app_path/Contents/Info.plist"
 
-# Ad-hoc sign the whole bundle. Without a bundle signature, Apple silicon Macs
-# report a downloaded app as "damaged" and offer no way to open it. Ad-hoc isn't
+# Sign the whole bundle. Without a bundle signature, Apple silicon Macs report a
+# downloaded app as "damaged" and offer no way to open it. Neither signature is
 # Apple-notarized, so Gatekeeper still asks once, but users can approve it.
-codesign --force --deep --sign - "$app_path"
+#
+# SIGN_IDENTITY (the SHA-1 of the project's own certificate, imported by CI)
+# matters for the Accessibility permission: macOS ties that permission to the
+# signature. An ad-hoc signature is different for every build, so each new
+# version looked like a stranger and the switch in System Settings no longer
+# applied to it. One fixed certificate makes every version the same app.
+identity=${SIGN_IDENTITY:--}
+codesign --force --deep --sign "$identity" "$app_path"
 codesign --verify --deep --strict --verbose=2 "$app_path"
+codesign --display --requirements - "$app_path"
 
 echo "Built $app_path"

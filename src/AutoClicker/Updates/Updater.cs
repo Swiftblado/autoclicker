@@ -187,24 +187,16 @@ public static class Updater
     /// The download is a zipped .app. It's unpacked with <c>ditto</c> (keeps permissions and the
     /// code signature intact), then the old bundle is moved aside, the new one moved into its
     /// place, and the old one deleted. Files fetched by the app itself aren't quarantined, so
-    /// Gatekeeper doesn't ask again — but macOS does forget the Accessibility permission, since
-    /// the new copy's ad-hoc signature is different.
+    /// Gatekeeper doesn't ask again. The Accessibility permission carries over when both copies are
+    /// signed with the project's certificate (see packaging/macos/bundle.sh); an ad-hoc copy loses it.
     /// </summary>
     static async Task InstallMacAsync(UpdateInfo update, string exe, IProgress<double>? progress, CancellationToken cancel)
     {
         // exe is …/AutoClicker.app/Contents/MacOS/AutoClicker
-        string bundle = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe)!, "..", ".."));
-        if (!bundle.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
-            throw new UpdateBlockedException("Auto Clicker isn't running from its .app, so it can't update itself.", update.PageUrl);
-
-        // An app opened straight from Downloads (still quarantined) runs from a read-only copy.
-        if (bundle.Contains("/AppTranslocation/", StringComparison.Ordinal))
-            throw new UpdateBlockedException(
-                "macOS is running Auto Clicker from a temporary copy. Move it to your Applications folder, open it from there, then update.",
-                update.PageUrl);
-
+        string running = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe)!, "..", ".."));
+        string bundle = MacUpdateTarget(running)
+            ?? throw new UpdateBlockedException("There's no folder Auto Clicker can put the update in.", update.PageUrl);
         string parent = Path.GetDirectoryName(bundle)!;
-        EnsureWritable(parent, update, "The folder Auto Clicker is in (" + parent + ") can't be written to, so it can't update itself there.");
 
         string work = Path.Combine(Path.GetTempPath(), "autoclicker-update-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
@@ -221,14 +213,18 @@ public static class Updater
             // Unpacked on the startup disk; the bundle may be elsewhere, so copy rather than move.
             string staged = Path.Combine(parent, "." + Path.GetFileName(bundle) + ".new-" + Guid.NewGuid().ToString("N")[..8]);
             Run("/usr/bin/ditto", freshBundle, staged);
-            Directory.Move(bundle, aside);
+            // Nothing the app downloads itself is quarantined, but make sure: a quarantined copy
+            // would be run from a temporary place again, and couldn't update itself next time.
+            TryRun("/usr/bin/xattr", "-dr", "com.apple.quarantine", staged);
+            bool replacing = Directory.Exists(bundle);
+            if (replacing) Directory.Move(bundle, aside);
             try
             {
                 Directory.Move(staged, bundle);
             }
             catch
             {
-                Directory.Move(aside, bundle);
+                if (replacing) Directory.Move(aside, bundle);
                 TryDeleteDirectory(staged);
                 throw;
             }
@@ -248,6 +244,49 @@ public static class Updater
         foreach (var arg in new[] { "-n", bundle, "--args", AfterUpdateArg, Environment.ProcessId.ToString() })
             info.ArgumentList.Add(arg);
         Process.Start(info)?.Dispose();
+    }
+
+    /// <summary>
+    /// Where the updated AutoClicker.app goes: in place of the running one when that folder can be
+    /// written to. An app opened straight from Downloads (still marked as downloaded) is run by
+    /// macOS from a hidden, read-only copy ("App Translocation"); then the update goes where the
+    /// real app is. Failing both, it goes in Applications (the shared one, or the user's own), so
+    /// an update never has to send anyone to the download page.
+    /// </summary>
+    static string? MacUpdateTarget(string running)
+    {
+        if (running.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+        {
+            string? real = running.Contains("/AppTranslocation/", StringComparison.Ordinal)
+                ? MacTranslocation.OriginalPath(running)
+                : running;
+            if (real != null && real.EndsWith(".app", StringComparison.OrdinalIgnoreCase) && CanWrite(Path.GetDirectoryName(real)!))
+                return real;
+        }
+
+        if (CanWrite("/Applications")) return "/Applications/AutoClicker.app";
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrEmpty(home)) return null;
+        string own = Path.Combine(home, "Applications");
+        try { Directory.CreateDirectory(own); } catch (Exception) { return null; }
+        return CanWrite(own) ? Path.Combine(own, "AutoClicker.app") : null;
+    }
+
+    static bool CanWrite(string dir)
+    {
+        string probe = Path.Combine(dir, ".autoclicker-write-test-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            File.WriteAllBytes(probe, []);
+            File.Delete(probe);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    static void TryRun(string file, params string[] args)
+    {
+        try { Run(file, args); } catch (Exception) { }
     }
 
     static void Run(string file, params string[] args)

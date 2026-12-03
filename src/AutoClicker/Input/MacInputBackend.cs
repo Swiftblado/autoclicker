@@ -44,8 +44,9 @@ sealed class MacInputBackend : IInputBackend
     public bool IsAvailable => AXIsProcessTrusted();
 
     public string UnavailableReason =>
-        "macOS hasn't given this app permission to control your computer. Open System Settings > " +
-        "Privacy & Security > Accessibility, switch Auto Clicker on, then quit and reopen the app.";
+        "macOS hasn't given this copy of Auto Clicker permission to control your computer. Press Fix permission, " +
+        "then switch Auto Clicker on in the list that opens. If it already looked switched on, that switch was for an " +
+        "older copy; Fix permission clears it. If this message stays after switching it on, quit and reopen the app.";
 
     public void SendClick(ClickButton button, int clickCount, int holdMs)
     {

@@ -206,7 +206,10 @@ public partial class MainWindow : Window
         BindingKeyCapture.AddHandler(KeyUpEvent, (_, e) => { if (TryCaptureLoneModifier(e, out var k)) SetBindingKey(k, Modifiers.None); }, RoutingStrategies.Tunnel);
         BindingKeyCapture.PointerPressed += (_, _) => BindingKeyCapture.Focus();
         OpenAccessibilityButton.Click += (_, _) =>
+        {
+            MacAccessibility.ResetAndAsk();
             Updater.OpenInBrowser("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
+        };
         VersionText.Text = AppVersion.Display;
 
         KeyCapture.AddHandler(KeyDownEvent, OnCaptureKeyDown, RoutingStrategies.Tunnel);
@@ -288,9 +291,8 @@ public partial class MainWindow : Window
     {
         wasAvailable = backend.IsAvailable;
         WarningText.Text = Program.JustUpdated && OperatingSystem.IsMacOS()
-            ? "Auto Clicker was just updated, and macOS ties the Accessibility permission to the exact copy " +
-              "of the app, so it needs turning on again. In Privacy & Security > Accessibility, switch Auto Clicker " +
-              "off and back on (if that doesn't work, select it, remove it with −, then add it again), then quit and reopen the app."
+            ? "Auto Clicker was just updated, and macOS wants the Accessibility permission given again for the new copy. " +
+              "Press Fix permission, then switch Auto Clicker on in the list."
             : backend.UnavailableReason;
         WarningBar.IsVisible = !wasAvailable;
         OpenAccessibilityButton.IsVisible = !wasAvailable && OperatingSystem.IsMacOS();

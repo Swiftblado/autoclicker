@@ -21,8 +21,8 @@
             Background="#33D97706" BorderBrush="#D97706" BorderThickness="1">
       <StackPanel Spacing="8">
         <TextBlock x:Name="WarningText" TextWrapping="Wrap" />
-        <Button x:Name="OpenAccessibilityButton" Content="Open Accessibility settings" IsVisible="False"
-                ToolTip.Tip="Opens the macOS settings page where Auto Clicker is allowed to control the mouse and keyboard." />
+        <Button x:Name="OpenAccessibilityButton" Content="Fix permission" IsVisible="False"
+                ToolTip.Tip="Clears Auto Clicker's old entry in the Accessibility list, has macOS ask again for this copy, and opens the settings page: switch Auto Clicker on there." />
       </StackPanel>
     </Border>
 
