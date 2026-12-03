@@ -21,7 +21,7 @@ jobs:
           - os: ubuntu-latest
             rid: linux-x64
             artifact: AutoClicker-linux-x64
-          - os: macos-latest
+          - os: macos-15   # Apple silicon; pinned: the macos-latest queue kept going unserved
             rid: osx-arm64
             artifact: AutoClicker-macos-arm64
           - os: macos-15-intel
