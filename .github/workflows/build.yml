@@ -21,7 +21,10 @@ jobs:
           - os: ubuntu-latest
             rid: linux-x64
             artifact: AutoClicker-linux-x64
-          - os: macos-15   # Apple silicon; pinned: the macos-latest queue kept going unserved
+          # Built on an Intel Mac: GitHub's Apple silicon runners kept going unserved ("capacity
+          # constraints") until the job was cancelled. .NET builds arm64 from there just fine;
+          # only the smoke test can't run it, so that build is checked to be arm64 instead.
+          - os: macos-15-intel
             rid: osx-arm64
             artifact: AutoClicker-macos-arm64
           - os: macos-15-intel
@@ -68,10 +71,10 @@ jobs:
           echo "App stayed running under Xvfb."
 
       # macOS has no `timeout` (that's GNU coreutils), so run it in the background
-      # and check it's still alive. The x64 build runs on an Intel runner so it's
-      # tested natively.
+      # and check it's still alive. Only a build for the runner's own processor can run; the
+      # arm64 build made on an Intel runner is checked to be an arm64 program instead.
       - name: Smoke test (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !(matrix.rid == 'osx-arm64' && runner.arch == 'X64')
         run: |
           ./publish/AutoClicker &
           pid=$!
@@ -84,6 +87,13 @@ jobs:
             echo "App exited early with code $code"
             exit 1
           fi
+
+      - name: Check architecture (macOS arm64 built on Intel)
+        if: runner.os == 'macOS' && matrix.rid == 'osx-arm64' && runner.arch == 'X64'
+        run: |
+          file ./publish/AutoClicker
+          lipo -archs ./publish/AutoClicker | grep -qx arm64 || { echo "Not an arm64 program"; exit 1; }
+          echo "arm64 program."
 
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
