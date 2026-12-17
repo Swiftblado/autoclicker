@@ -51,7 +51,7 @@ public partial class MainWindow : Window
     const int RecordCountdownSeconds = 2;
     // Positions in the step type box.
     const int TypeClick = 0, TypeDrag = 1, TypeKey = 2, TypeWait = 3, TypeIf = 4, TypeElseIf = 5, TypeElse = 6,
-        TypeWhile = 7, TypeFor = 8, TypeGoTo = 9, TypeStop = 10;
+        TypeWhile = 7, TypeFor = 8, TypeGoTo = 9, TypeStop = 10, TypeFunction = 11;
     const string CurrentMacroFile = "current-macro.json";
 
     /// <summary>How long the Windows tray icon lingers after the "back to full speed" notification.</summary>
@@ -177,6 +177,7 @@ public partial class MainWindow : Window
         RecordButton.Click += (_, _) => ToggleRecording();
         StepAddButton.Click += async (_, _) => await AddStepAsync();
         StepReplaceButton.Click += async (_, _) => await AddStepAsync(replaceSelected: true);
+        StepFunctionButton.Click += (_, _) => ShowFunctionMenu();
         StepList.DoubleTapped += async (_, _) => await EditSelectedStepAsync();
         StepUpButton.Click += (_, _) => MoveStep(-1);
         StepDownButton.Click += (_, _) => MoveStep(1);
@@ -339,7 +340,7 @@ public partial class MainWindow : Window
         ToolTip.SetTip(StepRedoButton, redoStack.Count > 0 ? "Redo " + redoStack[^1].What + " (Ctrl+Y)." : "Does again what Undo took back (Ctrl+Y).");
         MacroSaveButton.IsEnabled = canEditMacro && macro.Steps.Count > 0;
         StepClickPanel.IsEnabled = StepDragPanel.IsEnabled = StepKeyPanel.IsEnabled =
-            StepWaitPanel.IsEnabled = StepForPanel.IsEnabled = StepGoToPanel.IsEnabled = canEditMacro;
+            StepWaitPanel.IsEnabled = StepForPanel.IsEnabled = StepGoToPanel.IsEnabled = StepFunctionPanel.IsEnabled = canEditMacro;
         bool librarySelected = LibraryList.SelectedIndex >= 0 && LibraryList.SelectedIndex < libraryRows.Count;
         LibraryCard.IsEnabled = canEditMacro;
         LibraryEmpty.IsVisible = libraryRows.Count == 0;
@@ -356,6 +357,8 @@ public partial class MainWindow : Window
         StepWaitPanel.IsVisible = type == TypeWait;
         StepForPanel.IsVisible = type == TypeFor;
         StepGoToPanel.IsVisible = type == TypeGoTo;
+        StepFunctionPanel.IsVisible = type == TypeFunction;
+        StepFunctionName.Text = stepFunction ?? "No function chosen yet.";
         bool clickAims = StepClickAimBox.SelectedIndex == 1, clickAtMouse = StepClickAimBox.SelectedIndex == 2;
         bool fromAims = StepDragFromAimBox.SelectedIndex == 1, toAims = StepDragToAimBox.SelectedIndex == 1;
         StepClickSpotRow.IsVisible = !clickAims && !clickAtMouse;
@@ -870,8 +873,35 @@ public partial class MainWindow : Window
         TypeFor => null,
         TypeGoTo => null,
         TypeStop => "Ends the whole run, like pressing Stop.",
+        TypeFunction => "Runs all the lines of a saved macro here, then carries on with the next line. Change that macro and " +
+                        "save it, and every macro using it runs the new version. A Stop inside it ends the whole run.",
         _ => null
     };
+
+    /// <summary>The saved macro chosen in the editor for a Function line.</summary>
+    string? stepFunction;
+
+    /// <summary>Lists the saved macros under the Functions button; picking one chooses it for the line.</summary>
+    void ShowFunctionMenu()
+    {
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        var names = MacroLibrary.Names();
+        foreach (var name in names)
+        {
+            var item = new MenuItem { Header = name };
+            if (name.Equals(stepFunction, StringComparison.OrdinalIgnoreCase)) item.FontWeight = Avalonia.Media.FontWeight.SemiBold;
+            item.Click += (_, _) =>
+            {
+                stepFunction = name;
+                EditorChanged();
+                UpdateControls();
+            };
+            menu.Items.Add(item);
+        }
+        if (names.Count == 0)
+            menu.Items.Add(new MenuItem { Header = "No saved macros yet. Save one with Save… first.", IsEnabled = false });
+        menu.ShowAt(StepFunctionButton);
+    }
 
     /// <summary>Redraws the list from the macro, selecting <paramref name="select"/> (line indexes from 0).</summary>
     void RebuildStepRows(IEnumerable<int>? select = null)
@@ -1004,6 +1034,14 @@ public partial class MainWindow : Window
             case TypeStop:
                 return MacroStep.Make(StepKind.Stop);
 
+            case TypeFunction:
+                if (string.IsNullOrEmpty(stepFunction))
+                {
+                    validationMessage = "Press Functions and pick a saved macro first.";
+                    return null;
+                }
+                return MacroStep.MakeFunction(stepFunction);
+
             default:
                 var wait = MacroStep.MakeWait((int)Dec(StepWaitMs));
                 wait.VaryMs = (int)Dec(StepWaitVary);
@@ -1074,7 +1112,7 @@ public partial class MainWindow : Window
     bool selectingFromCode;
 
     /// <summary>The plain kinds of line a line being edited can be switched between in the type box.</summary>
-    static bool IsPlainType(int type) => type is TypeClick or TypeDrag or TypeKey or TypeWait or TypeGoTo or TypeStop;
+    static bool IsPlainType(int type) => type is TypeClick or TypeDrag or TypeKey or TypeWait or TypeGoTo or TypeStop or TypeFunction;
 
     /// <summary>
     /// Double-clicking an If, Else if or While opens its condition. Any other line turns green and
@@ -1094,7 +1132,7 @@ public partial class MainWindow : Window
             return;
         }
         if (step.Kind is not (StepKind.Click or StepKind.Drag or StepKind.Key or StepKind.Wait or StepKind.For
-            or StepKind.GoTo or StepKind.Stop)) return;   // Else and End lines have nothing to change
+            or StepKind.GoTo or StepKind.Stop or StepKind.Function)) return;   // Else and End lines have nothing to change
 
         EndEditing();
         LoadEditor(step);
@@ -1166,6 +1204,10 @@ public partial class MainWindow : Window
                     break;
                 case StepKind.Stop:
                     StepTypeBox.SelectedIndex = TypeStop;
+                    break;
+                case StepKind.Function:
+                    StepTypeBox.SelectedIndex = TypeFunction;
+                    stepFunction = step.MacroName;
                     break;
             }
         }

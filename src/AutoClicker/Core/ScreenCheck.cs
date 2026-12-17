@@ -93,7 +93,8 @@ public static class ScreenCheck
                 }
                 var area = step.Where == CheckArea.Point ? new PixelRect(step.FromX, step.FromY, 1, 1) : SearchArea(step);
                 var image = ScreenCapture.Grab(area);
-                return image == null ? null : FindColor(image, r, g, b, tolerance, measure);
+                int patch = step.Where == CheckArea.Point ? 1 : Math.Clamp(step.PatchSize, 1, MacroStep.MaxPatchSize);
+                return image == null ? null : FindColor(image, r, g, b, tolerance, measure, patch);
             }
 
             case CheckTarget.Colors:
@@ -155,15 +156,33 @@ public static class ScreenCheck
         return new PixelRect(a.X, a.Y, b.X - a.X + 1, b.Y - a.Y + 1);
     }
 
-    static Found? FindColor(ScreenImage image, byte r, byte g, byte b, int tolerance, bool measure)
+    /// <summary>
+    /// The first pixel of the color, top to bottom, left to right. With <paramref name="patch"/>
+    /// above 1, the first one that starts a solid <paramref name="patch"/>×<paramref name="patch"/>
+    /// square of it, found at the square's middle.
+    /// </summary>
+    static Found? FindColor(ScreenImage image, byte r, byte g, byte b, int tolerance, bool measure, int patch = 1)
     {
         var bgra = image.Bgra;
+        int width = image.Width, height = image.Height;
+        if (patch > width || patch > height) return null;
+
+        bool Square(int left, int top)
+        {
+            for (int dy = 0; dy < patch; dy++)
+            for (int dx = 0; dx < patch; dx++)
+                if (!ColorMatch.Near(bgra, ((top + dy) * width + left + dx) * 4, r, g, b, tolerance)) return false;
+            return true;
+        }
+
         for (int i = 0; i < bgra.Length; i += 4)
         {
             if (!ColorMatch.Near(bgra, i, r, g, b, tolerance)) continue;
             int pixel = i / 4;
-            int x = pixel % image.Width, y = pixel / image.Width;
-            return new Found(image.ToScreen(x, y), measure ? Patch(image, x, y, r, g, b, tolerance) : ScreenBox(image, x, y, x, y));
+            int x = pixel % width, y = pixel / width;
+            if (patch > 1 && (x + patch > width || y + patch > height || !Square(x, y))) continue;
+            int cx = x + (patch - 1) / 2, cy = y + (patch - 1) / 2;
+            return new Found(image.ToScreen(cx, cy), measure ? Patch(image, x, y, r, g, b, tolerance) : ScreenBox(image, x, y, x + patch - 1, y + patch - 1));
         }
         return null;
     }

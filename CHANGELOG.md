@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.3.0 (December 17, 2026)
+
+- New: **Function** lines. Choose Function in the Add box, press **Functions ▾** and pick a saved macro: its lines run at that point, then the macro carries on. Saving a change to that macro updates every macro that uses it. A Stop inside a function ends the whole run, and a function that would end up running itself is caught before the macro starts.
+- New: a color searched for in an area or on screen can require a **solid patch** of it, say 4 pixels wide. Stray pixels where colors blend at the edges of things no longer count, so a check for one player's clothes in a game isn't fooled by a few pixels of a similar color on another player.
+
 ## v3.2.4 (December 3, 2026)
 
 - Fixed (macOS): the app could say Accessibility was off while it was switched on in System Settings. macOS ties that permission to the app's signature, and every version used to be signed differently, so the switch you'd turned on belonged to an older copy, and switching it off and on didn't help. The banner's new **Fix permission** button clears the old entry, has macOS ask again for this copy, and opens the list so you can switch it on. Releases are now meant to be signed with one fixed certificate of the project's own, so later updates keep the permission.

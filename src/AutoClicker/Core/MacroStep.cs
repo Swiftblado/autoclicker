@@ -21,6 +21,8 @@ public enum StepKind
     Key,
     /// <summary>Do nothing for a while.</summary>
     Wait,
+    /// <summary>Runs a saved macro's lines (by name), then carries on with the next line.</summary>
+    Function,
     /// <summary>
     /// Old macros only (before 3.0): look at the screen and act on it. Now a check lives inside a
     /// <see cref="Condition"/>; <see cref="MacroUpgrade"/> turns these into If/While blocks on load.
@@ -159,6 +161,16 @@ public sealed class MacroStep
     public int AreaHeight { get; set; }
     /// <summary>How far each of red, green and blue may be off and still match, 0–255.</summary>
     public int Tolerance { get; set; } = ColorMatch.DefaultTolerance;
+    /// <summary>
+    /// A color searched for in an area or on screen: only a solid square of it at least this many
+    /// pixels wide counts, so stray pixels where other colors blend don't. 1 counts any pixel.
+    /// </summary>
+    public int PatchSize { get; set; } = 1;
+    public const int MaxPatchSize = 50;
+
+    // Function
+    /// <summary>Function: the saved macro whose lines run here.</summary>
+    public string? MacroName { get; set; }
     /// <summary>Keep looking until it shows up, rather than looking once.</summary>
     public bool WaitUntilFound { get; set; }
     /// <summary>With <see cref="WaitUntilFound"/>: give up after this long. 0 waits for as long as it takes.</summary>
@@ -270,6 +282,8 @@ public sealed class MacroStep
 
     public static MacroStep Make(StepKind kind) => new() { Kind = kind };
 
+    public static MacroStep MakeFunction(string name) => new() { Kind = StepKind.Function, MacroName = name };
+
     /// <summary>A fresh screen check, as kept inside a <see cref="Condition"/>.</summary>
     public static MacroStep NewCheck() => new() { Kind = StepKind.Check, Where = CheckArea.Point };
 
@@ -300,6 +314,9 @@ public sealed class MacroStep
 
             case StepKind.Wait:
                 return "Wait " + Time(DurationMs) + PlusMinus();
+
+            case StepKind.Function:
+                return "Run function “" + (MacroName ?? "") + "”";
 
             case StepKind.Check:
                 return "Look for " + DescribeLook();
@@ -344,7 +361,8 @@ public sealed class MacroStep
     {
         string what = Target switch
         {
-            CheckTarget.Color => Color.ToUpperInvariant(),
+            CheckTarget.Color => Color.ToUpperInvariant() +
+                                 (Where != CheckArea.Point && PatchSize > 1 ? " (" + PatchSize + "×" + PatchSize + " patch)" : ""),
             CheckTarget.Colors => Points.Count + (Points.Count == 1 ? " color" : " colors"),
             _ => "image"
         };

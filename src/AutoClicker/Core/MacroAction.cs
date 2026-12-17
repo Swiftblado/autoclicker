@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using AutoClicker.Input;
 using Avalonia;
@@ -30,15 +31,47 @@ public sealed class MacroAction : IInputAction
     /// <param name="lag">Told when the macro is only waiting or looking, so lag protection doesn't judge those times.</param>
     /// <param name="human">Human-like input, or <see cref="Humanizer.Off"/> (the default) for exact input.</param>
     public MacroAction(IInputBackend backend, Macro macro, RunControl? control = null, LagGovernor? lag = null, Humanizer? human = null)
+        : this(backend, macro, control ?? new RunControl(), lag, human ?? Humanizer.Off, callers: [])
+    {
+    }
+
+    /// <param name="callers">
+    /// For a function: the names of the macros running it, outermost first. A function that would
+    /// run one of them again is left out (its line does nothing), so a loop of functions can't
+    /// go on for ever. Empty for the macro the run started with.
+    /// </param>
+    MacroAction(IInputBackend backend, Macro macro, RunControl control, LagGovernor? lag, Humanizer human, IReadOnlyList<string> callers)
     {
         this.backend = backend;
-        this.control = control ?? new RunControl();
+        this.control = control;
         this.lag = lag;
-        this.human = human ?? Humanizer.Off;
+        this.human = human;
+        nested = callers.Count > 0;
         // Snapshot so edits made in the UI while this runs can't mutate what's executing.
         steps = new List<MacroStep>(macro.Steps);
         blocks = MacroBlocks.Analyze(steps);
+
+        // Functions are read from the library now, once, like the lines themselves.
+        IReadOnlyList<string> chain = macro.Name is { Length: > 0 } self && !nested ? [self] : callers;
+        foreach (var step in steps)
+        {
+            if (step.Kind != StepKind.Function || functions.ContainsKey(step)) continue;
+            string name = step.MacroName ?? "";
+            bool loops = chain.Contains(name, StringComparer.OrdinalIgnoreCase) || chain.Count >= MaxFunctionDepth;
+            var called = loops || name.Length == 0 ? null : MacroLibrary.Load(name);
+            functions[step] = called == null ? null
+                : new MacroAction(backend, called, control, lag, human, [.. chain, name]);
+        }
     }
+
+    /// <summary>How deep functions may run inside functions.</summary>
+    public const int MaxFunctionDepth = 16;
+
+    /// <summary>Set for a function's lines: a go-to-line pressed meanwhile is for the macro that ran it.</summary>
+    readonly bool nested;
+
+    /// <summary>Each Function line's macro, ready to run; null when it can't be (missing, or it would run itself).</summary>
+    readonly Dictionary<MacroStep, MacroAction?> functions = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Decoded pictures for image checks, by check; decoded once, not on every pass.</summary>
     readonly Dictionary<MacroStep, ImageTemplate?> templates = new(ReferenceEqualityComparer.Instance);
@@ -91,7 +124,8 @@ public sealed class MacroAction : IInputAction
                 Quiet(true);
                 if (!control.BeforeLine(cancel))
                 {
-                    if (cancel.IsCancellationRequested) return;
+                    // A go-to-line names a line of the macro the run started with: leave it for that one.
+                    if (cancel.IsCancellationRequested || nested) return;
                     if (control.TakeJump() is { } jumpTo) i = Jump(loops, jumpTo);
                     continue;
                 }
@@ -209,6 +243,20 @@ public sealed class MacroAction : IInputAction
                     case StepKind.Stop:
                         EndRun = true;
                         return;
+
+                    // The function's lines run here, whole; a Stop among them ends the whole run.
+                    case StepKind.Function:
+                        if (functions.GetValueOrDefault(step) is { } function)
+                        {
+                            function.Perform(cancel);
+                            ActiveMs += function.ActiveMs;
+                            if (function.EndRun)
+                            {
+                                EndRun = true;
+                                return;
+                            }
+                        }
+                        break;
 
                     // End if needs nothing; a lone old check can't run (Problem() reports it).
                     case StepKind.EndIf or StepKind.Check:

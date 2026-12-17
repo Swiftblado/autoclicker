@@ -243,6 +243,7 @@
                         <ComboBoxItem>For</ComboBoxItem>
                         <ComboBoxItem>Go to</ComboBoxItem>
                         <ComboBoxItem>Stop macro</ComboBoxItem>
+                        <ComboBoxItem>Function</ComboBoxItem>
                       </ComboBox>
                       <Button x:Name="StepAddButton" Content="Add" Width="70" Classes="accent"
                               ToolTip.Tip="Adds a new line with these settings below the selected line (or at the end). If, While and For come with their End line." />
@@ -409,6 +410,12 @@
                       <TextBlock Text="Go to line" Classes="unit" Margin="0,0,2,0" />
                       <NumericUpDown x:Name="StepGoToLine" Width="80" Minimum="1" Maximum="100000" Value="1" FormatString="0"
                                      ToolTip.Tip="The line to carry on from. It follows that line if lines are moved, added or deleted." />
+                    </StackPanel>
+
+                    <StackPanel x:Name="StepFunctionPanel" Orientation="Horizontal" Spacing="8" IsVisible="False">
+                      <Button x:Name="StepFunctionButton" Content="Functions ▾" Width="110"
+                              ToolTip.Tip="Lists your saved macros. Pick one to run its lines at this point of the macro." />
+                      <TextBlock x:Name="StepFunctionName" Classes="unit" Margin="0" MaxWidth="360" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
 
                     <TextBlock x:Name="StepControlHint" IsVisible="False" TextWrapping="Wrap" Classes="hint" />

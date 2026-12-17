@@ -72,6 +72,8 @@ sealed class CheckStepWindow : Window
     readonly Button areaDrag = new() { Content = "Drag area…", Width = 100, [ToolTip.TipProperty] = "Hides the windows; drag a box over the screen to set where to look." };
     readonly StackPanel areaRow = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
     readonly NumericUpDown tolerance = Number(0, 255, ColorMatch.DefaultTolerance, 60);
+    readonly NumericUpDown patchSize = Number(1, MacroStep.MaxPatchSize, 1, 60);
+    readonly StackPanel patchRow = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
 
     // Click at (only when the check aims a click or drag)
     readonly bool aim;
@@ -166,6 +168,8 @@ sealed class CheckStepWindow : Window
 
         atRow.Children.AddRange([Label("X"), atX, Label("Y"), atY, atPick]);
         areaRow.Children.AddRange([Label("X"), areaX, Label("Y"), areaY, Label("W"), areaW, Label("H"), areaH, areaDrag]);
+        patchRow.Children.AddRange([Label("Solid patch"), patchSize, Label("px wide"),
+            Hint("Only a square of the color this wide counts, so stray pixels where colors blend don't. 1 counts any pixel; 3 to 5 suits players and objects in games.")]);
 
         var ok = new Button { Content = "OK", MinWidth = 90, IsDefault = true, HorizontalContentAlignment = HorizontalAlignment.Center, Classes = { "accent" } };
         var cancel = new Button { Content = "Cancel", MinWidth = 90, IsCancel = true, HorizontalContentAlignment = HorizontalAlignment.Center };
@@ -198,6 +202,7 @@ sealed class CheckStepWindow : Window
         foreach (var box in new[] { atY, pointY, areaY }) ToolTip.SetTip(box, "Down the screen, in pixels from the top.");
         ToolTip.SetTip(areaW, "Width of the area to look in, in pixels.");
         ToolTip.SetTip(areaH, "Height of the area to look in, in pixels.");
+        ToolTip.SetTip(patchSize, "How wide a solid square of the color has to be to count, in pixels. 1 counts a single pixel.");
         ToolTip.SetTip(pointHex, "The point's color as a hex code, like #FF8800.");
         ToolTip.SetTip(offsetX, "How far right of the center to click; a negative number goes left.");
         ToolTip.SetTip(offsetY, "How far up from the center to click; a negative number goes down.");
@@ -220,7 +225,8 @@ sealed class CheckStepWindow : Window
                 whereBox,
                 atRow,
                 areaRow,
-                Row(Label("Tolerance"), tolerance, Hint("0 = exact color; each of red, green, blue may be off by this much."))
+                Row(Label("Tolerance"), tolerance, Hint("0 = exact color; each of red, green, blue may be off by this much.")),
+                patchRow
             }
         };
 
@@ -419,6 +425,7 @@ sealed class CheckStepWindow : Window
         imagePanel.IsVisible = target == CheckTarget.Image;
         atRow.IsVisible = target == CheckTarget.Color && where == CheckArea.Point;
         areaRow.IsVisible = where == CheckArea.Area;
+        patchRow.IsVisible = target == CheckTarget.Color && where != CheckArea.Point;
 
         var spot = (CheckSpot)Math.Max(0, spotBox.SelectedIndex);
         offsetRow.IsVisible = spot != CheckSpot.Center;
@@ -460,6 +467,7 @@ sealed class CheckStepWindow : Window
                 SetArea(new PixelRect(screen.X + screen.Width / 4, screen.Y + screen.Height / 4, screen.Width / 2, screen.Height / 2));
         }
         SetValue(tolerance, step.Tolerance);
+        SetValue(patchSize, step.PatchSize);
         spotBox.SelectedIndex = (int)step.Spot;
         SetValue(offsetX, step.OffsetX);
         SetValue(offsetY, step.OffsetY);
@@ -484,6 +492,7 @@ sealed class CheckStepWindow : Window
             AreaWidth = (int)(areaW.Value ?? 1),
             AreaHeight = (int)(areaH.Value ?? 1),
             Tolerance = (int)(tolerance.Value ?? ColorMatch.DefaultTolerance),
+            PatchSize = (int)(patchSize.Value ?? 1),
             Spot = aim ? (CheckSpot)Math.Max(0, spotBox.SelectedIndex) : CheckSpot.Center,
             OffsetX = aim ? (int)(offsetX.Value ?? 0) : 0,
             OffsetY = aim ? (int)(offsetY.Value ?? 0) : 0

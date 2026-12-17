@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -119,8 +120,35 @@ public sealed class Macro
                     return which + "goes to a line that doesn't exist.";
                 case StepKind.Check:
                     return which + "is a screen check on its own; checks belong in the condition of an If or While.";
+                case StepKind.Function when FunctionProblem(step.MacroName, []) is { } functionTrouble:
+                    return which + functionTrouble;
             }
         }
+        return null;
+    }
+
+    /// <summary>
+    /// What stops the saved macro <paramref name="name"/> from running as a function, inside the
+    /// functions in <paramref name="callers"/> (outermost first); null when it can run.
+    /// </summary>
+    static string? FunctionProblem(string? name, List<string> callers)
+    {
+        if (string.IsNullOrEmpty(name)) return "has no function chosen. Press Functions and pick a saved macro.";
+        if (callers.Contains(name, StringComparer.OrdinalIgnoreCase))
+            return "runs the function “" + callers[0] + "”, which ends up running itself and would never finish.";
+        if (callers.Count >= MacroAction.MaxFunctionDepth)
+            return "runs functions inside functions more than " + MacroAction.MaxFunctionDepth + " deep.";
+        var called = MacroLibrary.Load(name);
+        if (called == null)
+            return callers.Count == 0
+                ? "runs the function “" + name + "”, which isn't a saved macro anymore."
+                : "runs the function “" + callers[0] + "”, which needs “" + name + "”, and that isn't a saved macro anymore.";
+        var inner = callers.Append(name).ToList();
+        if (MacroBlocks.Analyze(called.Steps).Problem is { } blocks)
+            return "runs the function “" + inner[0] + "”, which can't run: " + (callers.Count == 0 ? "" : "in “" + name + "”, ") + blocks;
+        foreach (var step in called.Steps)
+            if (step.Kind == StepKind.Function && FunctionProblem(step.MacroName, inner) is { } trouble)
+                return trouble;
         return null;
     }
 
