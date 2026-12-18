@@ -41,6 +41,9 @@ public sealed class RunSetup
 
     // Macro
     public List<MacroStep> Steps { get; set; } = new();
+    /// <summary>The macro's parameters (their defaults are used) and background triggers.</summary>
+    public List<MacroParameter> Parameters { get; set; } = new();
+    public List<MacroTrigger> Triggers { get; set; } = new();
 
     // Timing
     public double IntervalMs { get; set; } = 100;
@@ -59,7 +62,7 @@ public sealed class RunSetup
             return "Click the Key box and press the key you want repeated.";
         if (Mode == AutomationMode.Macro && Steps.Count == 0)
             return "The macro is empty. Record one, or add steps below.";
-        if (Mode == AutomationMode.Macro) return Macro.Problem(Steps);
+        if (Mode == AutomationMode.Macro) return Macro.Problem(Steps, Triggers, Parameters);
         return null;
     }
 
@@ -73,7 +76,7 @@ public sealed class RunSetup
         AutomationMode.Drags => new DragAction(target, DragButton, new PixelPoint(DragFromX, DragFromY),
             new PixelPoint(DragToX, DragToY), DragDurationMs, human),
         AutomationMode.Keys => new KeyPressAction(target, Key, Modifiers, KeyHoldMs, human),
-        _ => new MacroAction(target, new Macro { Steps = Steps }, control, lag, human)
+        _ => new MacroAction(target, new Macro { Steps = Steps, Parameters = Parameters, Triggers = Triggers }, control, lag, human)
     };
 
     /// <summary>"click", "drag", "key press" or "pass", for counting what a run has done.</summary>
@@ -120,6 +123,8 @@ public sealed class RunSetup
     {
         var clone = (RunSetup)MemberwiseClone();
         clone.Steps = Steps.Select(step => step.Clone()).ToList();
+        clone.Parameters = Parameters.Select(p => p.Clone()).ToList();
+        clone.Triggers = Triggers.Select(t => t.Clone()).ToList();
         return clone;
     }
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## v3.4.0 (December 18, 2026)
+
+- New: **While loops can watch while they run.** Each While has three toggles. **Stop when found** stops the loop the moment its condition stops being true, letting go of a held key or drag and stopping a function running inside. **Finish loop when found** (the default) finishes the round in progress and ends the loop. **Only check after every round** works as loops did before. Existing loops switch to Finish loop when found, and their rounds keep their old pace.
+- Changed: **images are found by how alike they look**. Instead of a tolerance per pixel, an image check has **Match at least N%** (90% by default). A small change in brightness or contrast no longer stops a match, and a different picture scores low. **Test now** shows how alike the best match was. Image checks in existing macros get 90%.
+- New: **Also require** a size or position. A check that searches an area can also require what it finds to be so many pixels wide or tall, or to have its middle so far left, right, up or down of the area's middle (for a color, its biggest patch is measured). This tells near from far and left from right in one check.
+- New: **parameters**. **Parameters…** gives a macro numbers, colors or keys that another macro can set when it runs it as a function, and ties them to settings of its lines and screen checks. Function lines show a box for each parameter, and `{name}` passes on one of the calling macro's own.
+- New: **triggers**. **Triggers…** runs saved macros in the background while a macro runs: when something shows up on screen, or every so often. The macro waits between lines while a trigger runs.
+- New: **Scroll** lines turn the mouse wheel up, down, left or right.
+- New: **Duplicate**, **Copy** and **Paste** for lines (Ctrl+D, Ctrl+C, Ctrl+V), screen checks included, and for single screen checks in the condition and screen check windows. An If, While or For brings its whole block.
+- New: **Show screen checks on screen while running** (Timing & options) draws where each check looks and what it found, green or red, with likeness and measurements. Screen checks don't see it, and clicks go through it (Windows only).
+
 ## v3.3.0 (December 17, 2026)
 
 - New: **Function** lines. Choose Function in the Add box, press **Functions ▾** and pick a saved macro: its lines run at that point, then the macro carries on. Saving a change to that macro updates every macro that uses it. A Stop inside a function ends the whole run, and a function that would end up running itself is caught before the macro starts.

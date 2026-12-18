@@ -158,6 +158,17 @@ public static class KeyMap
 
     public static string Name(Key key) => Map.TryGetValue(key, out var codes) ? codes.Name : key.ToString();
 
+    /// <summary>A supported key from its shown name ("W", "Left", "Space") or its enum name ("Space", "D1"); case doesn't matter.</summary>
+    public static bool TryParseName(string? text, out Key key)
+    {
+        key = Key.None;
+        var name = text?.Trim();
+        if (string.IsNullOrEmpty(name)) return false;
+        foreach (var (candidate, codes) in Map)
+            if (codes.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) { key = candidate; return true; }
+        return Enum.TryParse(name, ignoreCase: true, out key) && IsSupported(key);
+    }
+
     /// <summary>A key with its modifiers, as people write it: "Ctrl+Shift+F7".</summary>
     public static string ComboName(Key key, Modifiers modifiers)
     {

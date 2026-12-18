@@ -23,6 +23,8 @@ public enum StepKind
     Wait,
     /// <summary>Runs a saved macro's lines (by name), then carries on with the next line.</summary>
     Function,
+    /// <summary>Turns the mouse wheel some notches, up, down or sideways.</summary>
+    Scroll,
     /// <summary>
     /// Old macros only (before 3.0): look at the screen and act on it. Now a check lives inside a
     /// <see cref="Condition"/>; <see cref="MacroUpgrade"/> turns these into If/While blocks on load.
@@ -168,6 +170,38 @@ public sealed class MacroStep
     public int PatchSize { get; set; } = 1;
     public const int MaxPatchSize = 50;
 
+    /// <summary>
+    /// Image checks: how alike (0–100%) the screen must look to the picture to count. Overall
+    /// brightness and contrast don't count against it. Replaces <see cref="Tolerance"/> for images.
+    /// </summary>
+    public int MatchPercent { get; set; } = DefaultMatchPercent;
+    public const int DefaultMatchPercent = 90;
+
+    /// <summary>
+    /// Also require something of what's found: where it is or how big. For a color in an area,
+    /// what's measured is the biggest patch of it there.
+    /// </summary>
+    public CheckMeasure Measure { get; set; }
+    public CheckCompare Compare { get; set; }
+    /// <summary>The smallest value allowed (at least, between).</summary>
+    public int MeasureMin { get; set; }
+    /// <summary>The largest value allowed (at most, between).</summary>
+    public int MeasureMax { get; set; }
+
+    // Scroll
+    /// <summary>Scroll: how many notches the wheel turns.</summary>
+    public int Notches { get; set; } = 1;
+    public ScrollDirection ScrollDirection { get; set; } = ScrollDirection.Down;
+
+    // Parameters
+    /// <summary>
+    /// Fields of this line (or check) that take a parameter's value when the macro runs: field
+    /// name (see <see cref="MacroParameters.Fields"/>) → parameter name. Null when none.
+    /// </summary>
+    public Dictionary<string, string>? Uses { get; set; }
+    /// <summary>Function: values for the called macro's parameters, by name. "{name}" passes on one of this macro's own.</summary>
+    public Dictionary<string, string>? Arguments { get; set; }
+
     // Function
     /// <summary>Function: the saved macro whose lines run here.</summary>
     public string? MacroName { get; set; }
@@ -206,6 +240,8 @@ public sealed class MacroStep
     public int IntervalMs { get; set; } = DefaultIntervalMs;
     /// <summary>How long a While may keep looping, in ms; then the macro carries on after it. 0 = no limit.</summary>
     public int LimitMs { get; set; } = DefaultLimitMs;
+    /// <summary>While: whether its condition is watched while its lines run, and what happens when it stops being true.</summary>
+    public WatchMode Watch { get; set; } = WatchMode.FinishRound;
 
     public const int DefaultIntervalMs = 100, DefaultLimitMs = 60_000;
     /// <summary>Below this, checking a While's condition starts to cost real CPU time.</summary>
@@ -269,8 +305,11 @@ public sealed class MacroStep
     public static MacroStep MakeIf(Condition condition, bool elseIf = false) =>
         new() { Kind = elseIf ? StepKind.ElseIf : StepKind.If, Condition = condition };
 
-    public static MacroStep MakeWhile(Condition condition, int intervalMs, int limitMs) =>
-        new() { Kind = StepKind.While, Condition = condition, IntervalMs = intervalMs, LimitMs = limitMs };
+    public static MacroStep MakeWhile(Condition condition, int intervalMs, int limitMs, WatchMode watch = WatchMode.FinishRound) =>
+        new() { Kind = StepKind.While, Condition = condition, IntervalMs = intervalMs, LimitMs = limitMs, Watch = watch };
+
+    public static MacroStep MakeScroll(ScrollDirection direction, int notches, PixelPoint at, bool atCursor) =>
+        new() { Kind = StepKind.Scroll, ScrollDirection = direction, Notches = notches, FromX = at.X, FromY = at.Y, AtCursor = atCursor };
 
     public static MacroStep MakeForTimes(int count) =>
         new() { Kind = StepKind.For, Count = count };
@@ -282,13 +321,16 @@ public sealed class MacroStep
 
     public static MacroStep Make(StepKind kind) => new() { Kind = kind };
 
-    public static MacroStep MakeFunction(string name) => new() { Kind = StepKind.Function, MacroName = name };
+    public static MacroStep MakeFunction(string name, Dictionary<string, string>? arguments = null) =>
+        new() { Kind = StepKind.Function, MacroName = name, Arguments = arguments is { Count: > 0 } ? new(arguments) : null };
 
     /// <summary>A fresh screen check, as kept inside a <see cref="Condition"/>.</summary>
     public static MacroStep NewCheck() => new() { Kind = StepKind.Check, Where = CheckArea.Point };
 
-    /// <summary>The one-line form shown in the step list.</summary>
-    public string Describe()
+    /// <summary>The one-line form shown in the step list, with any fields tied to parameters.</summary>
+    public string Describe() => DescribePlain() + MacroParameters.DescribeUses(this);
+
+    string DescribePlain()
     {
         switch (Kind)
         {
@@ -316,7 +358,11 @@ public sealed class MacroStep
                 return "Wait " + Time(DurationMs) + PlusMinus();
 
             case StepKind.Function:
-                return "Run function “" + (MacroName ?? "") + "”";
+                return "Run function “" + (MacroName ?? "") + "”" + MacroParameters.DescribeArguments(Arguments);
+
+            case StepKind.Scroll:
+                return "Scroll " + ScrollDirection.ToString().ToLowerInvariant() + " " + Notches + (Notches == 1 ? " notch " : " notches ") +
+                       (AtCursor ? "where the mouse is" : "at " + Point(From));
 
             case StepKind.Check:
                 return "Look for " + DescribeLook();
@@ -333,7 +379,14 @@ public sealed class MacroStep
             case StepKind.While:
                 string every = IntervalMs <= 0 ? "checked nonstop" : "checked every " + Time(IntervalMs);
                 string limit = LimitMs > 0 ? ", up to " + Time(LimitMs) : "";
-                return "While " + DescribeCondition() + "   (" + every + limit + ")";
+                string watch = Watch switch
+                {
+                    WatchMode.StopAtOnce => ", stops at once when found",
+                    WatchMode.AfterRound => ", only after each round",
+                    _ => ", finishes the round when found"
+                };
+                if (Watch == WatchMode.AfterRound) every = IntervalMs <= 0 ? "checked" : "checked at least " + Time(IntervalMs) + " apart";
+                return "While " + DescribeCondition() + "   (" + every + watch + limit + ")";
             case StepKind.EndWhile:
                 return "End while";
 
@@ -364,7 +417,7 @@ public sealed class MacroStep
             CheckTarget.Color => Color.ToUpperInvariant() +
                                  (Where != CheckArea.Point && PatchSize > 1 ? " (" + PatchSize + "×" + PatchSize + " patch)" : ""),
             CheckTarget.Colors => Points.Count + (Points.Count == 1 ? " color" : " colors"),
-            _ => "image"
+            _ => "image (" + MatchPercent + "% alike)"
         };
         string where = (Target, Where) switch
         {
@@ -373,8 +426,39 @@ public sealed class MacroStep
             (_, CheckArea.Screen) => " anywhere on screen",
             _ => " in " + Point(new PixelPoint(AreaX, AreaY)) + " " + AreaWidth + "×" + AreaHeight
         };
-        return what + where;
+        return what + where + DescribeMeasure();
     }
+
+    /// <summary>Whether this check has a size or position requirement that applies to where it looks.</summary>
+    [JsonIgnore] public bool HasMeasure => Measure != CheckMeasure.None && Where != CheckArea.Point;
+
+    /// <summary>", its width ≥ 40 px" and the like, or nothing.</summary>
+    public string DescribeMeasure()
+    {
+        if (!HasMeasure) return "";
+        string what = Measure switch
+        {
+            CheckMeasure.Across => "its middle across",
+            CheckMeasure.UpDown => "its middle up/down",
+            CheckMeasure.Width => "its width",
+            _ => "its height"
+        };
+        string range = Compare switch
+        {
+            CheckCompare.AtLeast => "≥ " + MeasureMin,
+            CheckCompare.AtMost => "≤ " + MeasureMax,
+            _ => MeasureMin + " to " + MeasureMax
+        };
+        return ", " + what + " " + range + " px";
+    }
+
+    /// <summary>Whether a measured value passes this check's requirement.</summary>
+    public bool MeasureFits(int value) => Compare switch
+    {
+        CheckCompare.AtLeast => value >= MeasureMin,
+        CheckCompare.AtMost => value <= MeasureMax,
+        _ => value >= Math.Min(MeasureMin, MeasureMax) && value <= Math.Max(MeasureMin, MeasureMax)
+    };
 
     /// <summary>For a check that aims a click: what it finds and which spot, e.g. "#FF0000 in (0, 0) 200×200 (center +10, -5 px)".</summary>
     public string DescribeAim() => DescribeLook() + " (" + DescribeSpot() + ")";
@@ -418,7 +502,7 @@ public sealed class MacroStep
     /// <summary>" ± 50 ms" for a line with a random spread, or nothing.</summary>
     string PlusMinus() => VaryMs > 0 ? " ± " + Time(VaryMs) : "";
 
-    static string Time(int ms) =>
+    public static string Time(int ms) =>
         ms >= 1000
             ? (ms / 1000.0).ToString("0.##", CultureInfo.CurrentCulture) + " s"
             : ms.ToString(CultureInfo.CurrentCulture) + " ms";
@@ -430,6 +514,8 @@ public sealed class MacroStep
         clone.Condition = Condition?.Clone();
         clone.FromCheck = FromCheck?.Clone();
         clone.ToCheck = ToCheck?.Clone();
+        clone.Uses = Uses == null ? null : new Dictionary<string, string>(Uses);
+        clone.Arguments = Arguments == null ? null : new Dictionary<string, string>(Arguments);
         return clone;
     }
 }

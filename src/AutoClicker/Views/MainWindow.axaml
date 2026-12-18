@@ -199,12 +199,16 @@
             <Border x:Name="MacroSection" Classes="card" IsVisible="False">
               <StackPanel Spacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <Button x:Name="RecordButton" Content="Record" Width="104"
+                  <Button x:Name="RecordButton" Content="Record" Width="96"
                           ToolTip.Tip="Records your real clicks, drags and key presses as steps, added at the end. Press the start/stop key to finish." />
-                  <Button x:Name="StepUndoButton" Content="Undo" Width="66" Margin="10,0,0,0" ToolTip.Tip="Undoes the last change to the lines (Ctrl+Z)." />
-                  <Button x:Name="StepRedoButton" Content="Redo" Width="66" ToolTip.Tip="Does again what Undo took back (Ctrl+Y)." />
-                  <Button x:Name="MacroSaveButton" Content="Save…" Width="78" Margin="10,0,0,0" Classes="accent"
+                  <Button x:Name="StepUndoButton" Content="Undo" Width="60" Margin="6,0,0,0" ToolTip.Tip="Undoes the last change to the lines (Ctrl+Z)." />
+                  <Button x:Name="StepRedoButton" Content="Redo" Width="60" ToolTip.Tip="Does again what Undo took back (Ctrl+Y)." />
+                  <Button x:Name="MacroSaveButton" Content="Save…" Width="74" Margin="6,0,0,0" Classes="accent"
                           ToolTip.Tip="Saves this macro under a name, in Saved macros below." />
+                  <Button x:Name="MacroParametersButton" Content="Parameters…" Margin="6,0,0,0"
+                          ToolTip.Tip="Values this macro can be given when another macro runs it as a function, like which key to hold or which color to look for. Tie them to settings of its lines and checks." />
+                  <Button x:Name="MacroTriggersButton" Content="Triggers…"
+                          ToolTip.Tip="Saved macros that run by themselves while this macro runs: when something shows up on screen, or every so often. The macro waits between lines while one runs." />
                 </StackPanel>
 
                 <TextBlock x:Name="MacroSummary" Classes="unit" Margin="2,0,0,0" Text="No steps yet." TextWrapping="Wrap" />
@@ -224,6 +228,12 @@
                   <Button x:Name="StepDeleteButton" Content="Delete" Width="72"
                           ToolTip.Tip="Deletes the selected lines. On an If, While or For (or its End), the whole block's frame goes, and the lines inside it stay." />
                   <Button x:Name="StepClearButton" Content="Clear" Width="64" ToolTip.Tip="Removes every line. Undo brings them back." />
+                  <Button x:Name="StepDuplicateButton" Content="Duplicate" Margin="10,0,0,0"
+                          ToolTip.Tip="Copies the selected lines, with their screen checks, right below them (Ctrl+D). An If, While or For brings its whole block." />
+                  <Button x:Name="StepCopyButton" Content="Copy"
+                          ToolTip.Tip="Copies the selected lines, with their screen checks, to paste here or into another macro (Ctrl+C). An If, While or For brings its whole block." />
+                  <Button x:Name="StepPasteButton" Content="Paste"
+                          ToolTip.Tip="Puts copied lines below the selected line, or at the end (Ctrl+V)." />
                 </StackPanel>
 
                 <Border BorderBrush="#262C38" BorderThickness="0,1,0,0" Padding="0,10,0,0">
@@ -236,6 +246,7 @@
                         <ComboBoxItem>Drag</ComboBoxItem>
                         <ComboBoxItem>Key</ComboBoxItem>
                         <ComboBoxItem>Wait</ComboBoxItem>
+                        <ComboBoxItem>Scroll</ComboBoxItem>
                         <ComboBoxItem>If</ComboBoxItem>
                         <ComboBoxItem>Else if</ComboBoxItem>
                         <ComboBoxItem>Else</ComboBoxItem>
@@ -394,6 +405,36 @@
                       <TextBlock Text="ms" Classes="unit" />
                     </StackPanel>
 
+                    <StackPanel x:Name="StepScrollPanel" Spacing="6" IsVisible="False">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="Scroll" Classes="unit" Margin="0,0,2,0" />
+                        <ComboBox x:Name="StepScrollDirection" Width="90" SelectedIndex="1" ToolTip.Tip="Which way to turn the mouse wheel. Left and right need a mouse or app that scrolls sideways.">
+                          <ComboBoxItem>Up</ComboBoxItem>
+                          <ComboBoxItem>Down</ComboBoxItem>
+                          <ComboBoxItem>Left</ComboBoxItem>
+                          <ComboBoxItem>Right</ComboBoxItem>
+                        </ComboBox>
+                        <NumericUpDown x:Name="StepScrollNotches" Width="76" Minimum="1" Maximum="1000" Value="3" FormatString="0"
+                                       ToolTip.Tip="How many notches of the wheel to turn." />
+                        <TextBlock Text="notches at" Classes="unit" Margin="0,0,2,0" />
+                        <ComboBox x:Name="StepScrollAimBox" Width="170" SelectedIndex="0"
+                                  ToolTip.Tip="A spot: the mouse goes there first. Where the mouse is: scrolls wherever the mouse happens to be.">
+                          <ComboBoxItem>A spot</ComboBoxItem>
+                          <ComboBoxItem>Where the mouse is</ComboBoxItem>
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel x:Name="StepScrollSpotRow" Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="X" Classes="unit" Margin="0,0,2,0" />
+                        <NumericUpDown x:Name="StepScrollX" Width="76" Minimum="-32000" Maximum="32000" Value="0" FormatString="0"
+                                       ToolTip.Tip="Across the screen, in pixels from the left." />
+                        <TextBlock Text="Y" Classes="unit" Margin="4,0,2,0" />
+                        <NumericUpDown x:Name="StepScrollY" Width="76" Minimum="-32000" Maximum="32000" Value="0" FormatString="0"
+                                       ToolTip.Tip="Down the screen, in pixels from the top." />
+                        <Button x:Name="StepScrollPick" Content="Pick" Width="58"
+                                ToolTip.Tip="Hides the windows; the spot under the mouse is taken when the countdown by the mouse ends." />
+                      </StackPanel>
+                    </StackPanel>
+
                     <StackPanel x:Name="StepForPanel" Orientation="Horizontal" Spacing="6" IsVisible="False">
                       <TextBlock Text="For" Classes="unit" Margin="0,0,2,0" />
                       <NumericUpDown x:Name="StepForAmount" Width="90" Minimum="0" Maximum="10000000" Value="10"
@@ -412,10 +453,13 @@
                                      ToolTip.Tip="The line to carry on from. It follows that line if lines are moved, added or deleted." />
                     </StackPanel>
 
-                    <StackPanel x:Name="StepFunctionPanel" Orientation="Horizontal" Spacing="8" IsVisible="False">
-                      <Button x:Name="StepFunctionButton" Content="Functions ▾" Width="110"
-                              ToolTip.Tip="Lists your saved macros. Pick one to run its lines at this point of the macro." />
-                      <TextBlock x:Name="StepFunctionName" Classes="unit" Margin="0" MaxWidth="360" TextTrimming="CharacterEllipsis" />
+                    <StackPanel x:Name="StepFunctionPanel" Spacing="6" IsVisible="False">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="StepFunctionButton" Content="Functions ▾" Width="110"
+                                ToolTip.Tip="Lists your saved macros. Pick one to run its lines at this point of the macro." />
+                        <TextBlock x:Name="StepFunctionName" Classes="unit" Margin="0" MaxWidth="360" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <StackPanel x:Name="StepFunctionArgs" Spacing="4" />
                     </StackPanel>
 
                     <TextBlock x:Name="StepControlHint" IsVisible="False" TextWrapping="Wrap" Classes="hint" />
@@ -519,6 +563,8 @@
                     <CheckBox x:Name="TopMostBox" Content="Keep window on top" Margin="24,0,0,0"
                               ToolTip.Tip="Keeps this window above every other window. While something runs, screen checks see through the app's own windows (on Windows)." />
                   </StackPanel>
+                  <CheckBox x:Name="LiveChecksBox" Content="Show screen checks on screen while running"
+                            ToolTip.Tip="While a macro runs, draws a box where each screen check looks (grey) and what it found there (green when it counts as found, red when not), with how alike an image is or what was measured. Screen checks don't see these boxes, and clicks go straight through them. Windows only." />
                   <StackPanel Orientation="Horizontal">
                     <TextBlock Text="Start delay:" Classes="label" />
                     <NumericUpDown x:Name="StartDelayBox" Width="56" Minimum="0" Maximum="60" Value="3" FormatString="0"

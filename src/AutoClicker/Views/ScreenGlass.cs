@@ -65,6 +65,20 @@ static class ScreenGlass
         return true;
     }
 
+    /// <summary>
+    /// Lets the mouse go straight through <paramref name="window"/> to whatever is under it, and
+    /// keeps it from taking the keyboard or showing in Alt+Tab (Windows).
+    /// </summary>
+    public static bool ClickThrough(Window window)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        var handle = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (handle == IntPtr.Zero) return false;
+        long style = GetWindowLongPtr(handle, GWL_EXSTYLE).ToInt64();
+        SetWindowLongPtr(handle, GWL_EXSTYLE, new IntPtr(style | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW));
+        return true;
+    }
+
     /// <summary>Leaves the window out of screen grabs (Windows 10 2004 and later). False if that isn't possible.</summary>
     public static bool LeaveOutOfGrabs(Window window, bool leaveOut = true)
     {
@@ -90,7 +104,7 @@ static class ScreenGlass
     }
 
     const int GWL_EXSTYLE = -20, VK_ESCAPE = 0x1B;
-    const long WS_EX_NOACTIVATE = 0x08000000;
+    const long WS_EX_NOACTIVATE = 0x08000000, WS_EX_TRANSPARENT = 0x20, WS_EX_LAYERED = 0x80000, WS_EX_TOOLWINDOW = 0x80;
     const uint WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11;
 
     [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);

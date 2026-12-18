@@ -71,6 +71,23 @@ sealed class WindowsInputBackend : IInputBackend
         SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
     }
 
+    public void SendScroll(int up, int right)
+    {
+        // One notch is 120 (WHEEL_DELTA); each notch goes as its own event, like a real wheel.
+        for (int i = 0; i < Math.Abs(up); i++)
+        {
+            var wheel = MouseInput(MOUSEEVENTF_WHEEL);
+            wheel.U.mi.mouseData = unchecked((uint)(up > 0 ? WHEEL_DELTA : -WHEEL_DELTA));
+            SendInput(1, [wheel], Marshal.SizeOf<INPUT>());
+        }
+        for (int i = 0; i < Math.Abs(right); i++)
+        {
+            var wheel = MouseInput(MOUSEEVENTF_HWHEEL);
+            wheel.U.mi.mouseData = unchecked((uint)(right > 0 ? WHEEL_DELTA : -WHEEL_DELTA));
+            SendInput(1, [wheel], Marshal.SizeOf<INPUT>());
+        }
+    }
+
     public PixelPoint GetCursorPosition() =>
         GetCursorPos(out var p) ? new PixelPoint(p.X, p.Y) : default;
 
@@ -112,6 +129,8 @@ sealed class WindowsInputBackend : IInputBackend
     const uint INPUT_MOUSE = 0;
     const uint INPUT_KEYBOARD = 1;
     const uint MOUSEEVENTF_MOVE = 0x0001;
+    const uint MOUSEEVENTF_WHEEL = 0x0800, MOUSEEVENTF_HWHEEL = 0x1000;
+    const int WHEEL_DELTA = 120;
     const uint MOUSEEVENTF_MOVE_NOCOALESCE = 0x2000;
     const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
     const uint MOUSEEVENTF_ABSOLUTE = 0x8000;

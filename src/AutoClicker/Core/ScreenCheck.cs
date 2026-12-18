@@ -52,66 +52,192 @@ public static class ColorMatch
 public readonly record struct Found(PixelPoint At, PixelRect Box);
 
 /// <summary>
+/// Everything one look turned up: what counts as found (<see cref="Hit"/>, null when not found or
+/// when it failed the check's size or position requirement), where it looked, and for the live
+/// view and Test, how alike an image got and what was measured.
+/// </summary>
+public sealed record LookResult(Found? Hit, PixelRect Searched, Found? Seen = null, double? Score = null, int? Measured = null);
+
+/// <summary>
 /// Does the looking for a screen check: grabs the part of the screen it watches and searches it.
 /// Used by a running macro and by the editors' Test buttons.
 /// </summary>
 public static class ScreenCheck
 {
     /// <summary>
-    /// Share of an image's pixels that may differ (past the tolerance) and still count as a match:
-    /// enough to ride out a blinking cursor or a little animation, not enough to match something else.
+    /// Whether the check's target is on screen right now (and meets any size or position
+    /// requirement), and where; null if it isn't there. <paramref name="template"/> is the decoded
+    /// image for image checks. With <paramref name="measure"/>, a single color's
+    /// <see cref="Found.Box"/> is the whole patch of that color around the spot found (slower, so
+    /// only done when a click needs it); otherwise it's just the one pixel.
     /// </summary>
-    const double ImageSlack = 0.02;
+    public static Found? Find(MacroStep step, ImageTemplate? template, bool measure = false) => Look(step, template, measure).Hit;
 
-    /// <summary>Pixels of the image looked at first, at each place, before comparing all of them.</summary>
-    const int ProbeCount = 12;
-
-    /// <summary>
-    /// Whether the check's target is on screen right now, and where; null if it isn't there.
-    /// <paramref name="template"/> is the decoded image for image checks. With
-    /// <paramref name="measure"/>, a single color's <see cref="Found.Box"/> is the whole patch of
-    /// that color around the spot found (slower, so only done when a click needs it); otherwise
-    /// it's just the one pixel.
-    /// </summary>
-    public static Found? Find(MacroStep step, ImageTemplate? template, bool measure = false)
+    /// <summary>One look for the check, with what it saw; see <see cref="LookResult"/>.</summary>
+    public static LookResult Look(MacroStep step, ImageTemplate? template, bool measure = false)
     {
         int tolerance = Math.Clamp(step.Tolerance, 0, 255);
         switch (step.Target)
         {
             case CheckTarget.Color:
             {
-                if (!ColorMatch.TryParse(step.Color, out byte r, out byte g, out byte b)) return null;
+                var none = new LookResult(null, step.Where == CheckArea.Point ? new PixelRect(step.FromX, step.FromY, 1, 1) : SearchArea(step));
+                if (!ColorMatch.TryParse(step.Color, out byte r, out byte g, out byte b)) return none;
                 if (step.Where == CheckArea.Point && measure)
                 {
                     // The patch can spread well past the point, so look at the whole screen around it.
                     var screen = ScreenCapture.Grab(ScreenCapture.ScreenBounds);
-                    if (screen == null) return null;
+                    if (screen == null) return none;
                     int x = (int)((step.FromX - screen.Area.X) * screen.Scale), y = (int)((step.FromY - screen.Area.Y) * screen.Scale);
-                    if (x < 0 || y < 0 || x >= screen.Width || y >= screen.Height) return null;
-                    if (!ColorMatch.Near(screen.Bgra, (y * screen.Width + x) * 4, r, g, b, tolerance)) return null;
-                    return new Found(step.From, Patch(screen, x, y, r, g, b, tolerance));
+                    if (x < 0 || y < 0 || x >= screen.Width || y >= screen.Height) return none;
+                    if (!ColorMatch.Near(screen.Bgra, (y * screen.Width + x) * 4, r, g, b, tolerance)) return none;
+                    var found = new Found(step.From, Patch(screen, x, y, r, g, b, tolerance));
+                    return none with { Hit = found, Seen = found };
                 }
                 var area = step.Where == CheckArea.Point ? new PixelRect(step.FromX, step.FromY, 1, 1) : SearchArea(step);
                 var image = ScreenCapture.Grab(area);
+                if (image == null) return none;
                 int patch = step.Where == CheckArea.Point ? 1 : Math.Clamp(step.PatchSize, 1, MacroStep.MaxPatchSize);
-                return image == null ? null : FindColor(image, r, g, b, tolerance, measure, patch);
+                if (step.HasMeasure)
+                    return Measured(step, area, Biggest(image, r, g, b, tolerance, patch));
+                var hit = FindColor(image, r, g, b, tolerance, measure, patch);
+                return none with { Hit = hit, Seen = hit };
             }
 
             case CheckTarget.Colors:
-                if (step.Points.Count == 0) return null;
-                return step.Where == CheckArea.Point
+            {
+                var area = step.Where == CheckArea.Point ? PointsBox(step.Points) : SearchArea(step);
+                if (step.Points.Count == 0) return new LookResult(null, area);
+                var hit = step.Where == CheckArea.Point
                     ? CheckFixedPoints(step.Points, tolerance)
-                    : FindPattern(step.Points, SearchArea(step), tolerance);
+                    : FindPattern(step.Points, area, tolerance);
+                return step.HasMeasure ? Measured(step, area, hit) : new LookResult(hit, area, hit);
+            }
 
             default:
             {
-                if (template == null) return null;
-                var image = ScreenCapture.Grab(SearchArea(step));
-                return image == null ? null : FindImage(image, template, tolerance);
+                var area = SearchArea(step);
+                if (template == null) return new LookResult(null, area);
+                var image = ScreenCapture.Grab(area);
+                if (image == null) return new LookResult(null, area);
+                double wanted = Math.Clamp(step.MatchPercent, 1, 100) / 100.0;
+                if (ImageMatch.Best(image, template, wanted) is not { } best) return new LookResult(null, area);
+                var seen = new Found(image.ToScreen(best.X + template.Width / 2.0, best.Y + template.Height / 2.0),
+                    ScreenBox(image, best.X, best.Y, best.X + template.Width - 1, best.Y + template.Height - 1));
+                var result = new LookResult(best.Score >= wanted - 1e-9 ? seen : null, area, seen, best.Score);
+                if (!step.HasMeasure || result.Hit == null) return result;
+                var measured = Measured(step, area, seen);
+                return measured with { Score = best.Score };
             }
         }
     }
 
+    /// <summary>The look's result once <paramref name="step"/>'s size or position requirement is applied to <paramref name="seen"/>.</summary>
+    static LookResult Measured(MacroStep step, PixelRect area, Found? seen)
+    {
+        if (seen is not { } found) return new LookResult(null, area);
+        int value = MeasureOf(step.Measure, area, found.Box);
+        return new LookResult(step.MeasureFits(value) ? found : null, area, found, Measured: value);
+    }
+
+    /// <summary>The value <paramref name="measure"/> takes for <paramref name="box"/> found in <paramref name="area"/>.</summary>
+    public static int MeasureOf(CheckMeasure measure, PixelRect area, PixelRect box) => measure switch
+    {
+        CheckMeasure.Across => (int)Math.Round(box.X + box.Width / 2.0 - (area.X + area.Width / 2.0), MidpointRounding.AwayFromZero),
+        CheckMeasure.UpDown => (int)Math.Round(area.Y + area.Height / 2.0 - (box.Y + box.Height / 2.0), MidpointRounding.AwayFromZero),
+        CheckMeasure.Width => box.Width,
+        CheckMeasure.Height => box.Height,
+        _ => 0
+    };
+
+    static PixelRect PointsBox(List<ColorPoint> points)
+    {
+        if (points.Count == 0) return default;
+        int left = points.Min(p => p.X), top = points.Min(p => p.Y), right = points.Max(p => p.X), bottom = points.Max(p => p.Y);
+        return new PixelRect(left, top, right - left + 1, bottom - top + 1);
+    }
+
+    /// <summary>
+    /// The biggest patch of the color in the grab: the pixels that lie in some solid
+    /// <paramref name="patch"/>-wide square of it, joined up where they touch, and the largest
+    /// such group by pixel count. Found at its middle; its box is around the whole group.
+    /// </summary>
+    static Found? Biggest(ScreenImage image, byte r, byte g, byte b, int tolerance, int patch)
+    {
+        int width = image.Width, height = image.Height;
+        var bgra = image.Bgra;
+        int n = width * height;
+        var covered = new bool[n];
+        if (patch <= 1)
+        {
+            for (int i = 0; i < n; i++) covered[i] = ColorMatch.Near(bgra, i * 4, r, g, b, tolerance);
+        }
+        else
+        {
+            // side[i]: the widest solid square of the color with its bottom-right corner at i.
+            var side = new int[n];
+            // mark: +1/-1 at the corners of every square that's wide enough; summed up, > 0 means covered.
+            var mark = new int[(width + 1) * (height + 1)];
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                int i = y * width + x;
+                if (!ColorMatch.Near(bgra, i * 4, r, g, b, tolerance)) continue;
+                int s = x == 0 || y == 0 ? 1 : 1 + Math.Min(side[i - 1], Math.Min(side[i - width], side[i - width - 1]));
+                side[i] = s;
+                if (s < patch) continue;
+                int x0 = x - patch + 1, y0 = y - patch + 1, w1 = width + 1;
+                mark[y0 * w1 + x0]++;
+                mark[y0 * w1 + x + 1]--;
+                mark[(y + 1) * w1 + x0]--;
+                mark[(y + 1) * w1 + x + 1]++;
+            }
+            int stride = width + 1;
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                int k = y * stride + x;
+                if (x > 0) mark[k] += mark[k - 1];
+                if (y > 0) mark[k] += mark[k - stride];
+                if (x > 0 && y > 0) mark[k] -= mark[k - stride - 1];
+                covered[y * width + x] = mark[k] > 0;
+            }
+        }
+
+        // Join touching covered pixels; keep the biggest group.
+        var seen = new bool[n];
+        var pending = new Stack<int>();
+        int bestCount = 0, bestLeft = 0, bestTop = 0, bestRight = 0, bestBottom = 0;
+        for (int start = 0; start < n; start++)
+        {
+            if (!covered[start] || seen[start]) continue;
+            int count = 0, left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
+            seen[start] = true;
+            pending.Push(start);
+            while (pending.Count > 0)
+            {
+                int i = pending.Pop();
+                int x = i % width, y = i / width;
+                count++;
+                if (x < left) left = x;
+                if (x > right) right = x;
+                if (y < top) top = y;
+                if (y > bottom) bottom = y;
+                if (x > 0 && covered[i - 1] && !seen[i - 1]) { seen[i - 1] = true; pending.Push(i - 1); }
+                if (x < width - 1 && covered[i + 1] && !seen[i + 1]) { seen[i + 1] = true; pending.Push(i + 1); }
+                if (y > 0 && covered[i - width] && !seen[i - width]) { seen[i - width] = true; pending.Push(i - width); }
+                if (y < height - 1 && covered[i + width] && !seen[i + width]) { seen[i + width] = true; pending.Push(i + width); }
+            }
+            if (count > bestCount)
+            {
+                bestCount = count;
+                bestLeft = left; bestTop = top; bestRight = right; bestBottom = bottom;
+            }
+        }
+        if (bestCount == 0) return null;
+        var box = ScreenBox(image, bestLeft, bestTop, bestRight, bestBottom);
+        return new Found(image.ToScreen((bestLeft + bestRight) / 2.0, (bestTop + bestBottom) / 2.0), box);
+    }
     /// <summary>
     /// Where a click aimed by <paramref name="check"/> goes right now: the spot of what it finds,
     /// chosen by the check's <see cref="MacroStep.Spot"/>. Null when it finds nothing.
@@ -284,85 +410,5 @@ public static class ScreenCheck
             if (i == n) return new Found(image.ToScreen(x, y), ScreenBox(image, x + minX, y + minY, x + maxX, y + maxY));
         }
         return null;
-    }
-
-    /// <summary>
-    /// Slides the template over the grab and returns the middle of the first place (top to bottom,
-    /// left to right) where nearly all its pixels match. A few spread-out pixels are tried first at
-    /// each place, which throws out almost every wrong place after two or three comparisons.
-    /// </summary>
-    static Found? FindImage(ScreenImage image, ImageTemplate template, int tolerance)
-    {
-        int tw = template.Width, th = template.Height;
-        if (tw > image.Width || th > image.Height) return null;
-
-        // Only the opaque pixels of the template have to match. They're compared rarest color
-        // first: an image that's mostly plain background would otherwise "match" every plain
-        // patch of screen for a long way before failing.
-        var opaque = new List<int>();
-        var bucketOf = new Dictionary<int, int>();
-        for (int y = 0; y < th; y++)
-        for (int x = 0; x < tw; x++)
-        {
-            int t = (y * tw + x) * 4;
-            if (template.Bgra[t + 3] < 128) continue;
-            opaque.Add(y * tw + x);
-            int bucket = (template.Bgra[t + 2] >> 4 << 8) | (template.Bgra[t + 1] >> 4 << 4) | (template.Bgra[t] >> 4);
-            bucketOf[bucket] = bucketOf.GetValueOrDefault(bucket) + 1;
-        }
-        if (opaque.Count == 0) return null;
-        int Rarity(int index)
-        {
-            int t = index * 4;
-            return bucketOf[(template.Bgra[t + 2] >> 4 << 8) | (template.Bgra[t + 1] >> 4 << 4) | (template.Bgra[t] >> 4)];
-        }
-        // Stable, so equally rare pixels keep their spread across the image.
-        var ordered = opaque.OrderBy(Rarity).ToArray();
-
-        int allowedMisses = (int)(opaque.Count * ImageSlack);
-        int probeMisses = Math.Min(allowedMisses, 2);
-        int probes = Math.Min(ProbeCount, ordered.Length);
-        var probeAt = ordered[..probes];
-
-        var screen = image.Bgra;
-        var picture = template.Bgra;
-        int width = image.Width;
-        int rows = image.Height - th + 1, columns = width - tw + 1;
-        long best = long.MaxValue;
-
-        bool MatchesAt(int left, int top, int index)
-        {
-            int px = index % tw, py = index / tw;
-            int s = ((top + py) * width + left + px) * 4, t = index * 4;
-            return ColorMatch.Near(screen, s, picture[t + 2], picture[t + 1], picture[t], tolerance);
-        }
-
-        Parallel.For(0, rows, (top, state) =>
-        {
-            if ((long)top * columns >= Interlocked.Read(ref best)) { state.Break(); return; }
-            for (int left = 0; left < columns; left++)
-            {
-                int misses = 0;
-                for (int p = 0; p < probes && misses <= probeMisses; p++)
-                    if (!MatchesAt(left, top, probeAt[p])) misses++;
-                if (misses > probeMisses) continue;
-
-                misses = 0;
-                foreach (int index in ordered)
-                    if (!MatchesAt(left, top, index) && ++misses > allowedMisses) break;
-                if (misses > allowedMisses) continue;
-
-                long found = (long)top * columns + left;
-                long current;
-                while (found < (current = Interlocked.Read(ref best)) &&
-                       Interlocked.CompareExchange(ref best, found, current) != current) { }
-                return;
-            }
-        });
-
-        if (best == long.MaxValue) return null;
-        int foundTop = (int)(best / columns), foundLeft = (int)(best % columns);
-        return new Found(image.ToScreen(foundLeft + tw / 2.0, foundTop + th / 2.0),
-            ScreenBox(image, foundLeft, foundTop, foundLeft + tw - 1, foundTop + th - 1));
     }
 }

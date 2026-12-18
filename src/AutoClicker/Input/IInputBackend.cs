@@ -29,6 +29,13 @@ public interface IInputBackend : IDisposable
     void SendMouseButton(ClickButton button, bool down);
 
     void SendKey(Key key, bool down);
+
+    /// <summary>
+    /// Turns the mouse wheel where the cursor is: <paramref name="up"/> notches away from you
+    /// (negative: towards you), <paramref name="right"/> notches sideways to the right (negative: left).
+    /// </summary>
+    void SendScroll(int up, int right);
+
     PixelPoint GetCursorPosition();
     void SetCursorPosition(PixelPoint point);
 }
@@ -51,6 +58,7 @@ sealed class UnsupportedInputBackend : IInputBackend
     public void SendClick(ClickButton button, int clickCount, int holdMs) { }
     public void SendMouseButton(ClickButton button, bool down) { }
     public void SendKey(Key key, bool down) { }
+    public void SendScroll(int up, int right) { }
     public PixelPoint GetCursorPosition() => default;
     public void SetCursorPosition(PixelPoint point) { }
     public void Dispose() { }

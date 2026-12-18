@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using AutoClicker.Input;
 using Avalonia;
 using Avalonia.Input;
@@ -19,6 +21,8 @@ public sealed class MacroAction : IInputAction
     readonly RunControl control;
     readonly LagGovernor? lag;
     readonly Humanizer human;
+    /// <summary>Where this macro's lines come from, for the live check view: "" for the macro run, "“name” " for a function.</summary>
+    readonly string labelPrefix;
     int currentStepIndex = -1;
 
     /// <summary>
@@ -31,7 +35,7 @@ public sealed class MacroAction : IInputAction
     /// <param name="lag">Told when the macro is only waiting or looking, so lag protection doesn't judge those times.</param>
     /// <param name="human">Human-like input, or <see cref="Humanizer.Off"/> (the default) for exact input.</param>
     public MacroAction(IInputBackend backend, Macro macro, RunControl? control = null, LagGovernor? lag = null, Humanizer? human = null)
-        : this(backend, macro, control ?? new RunControl(), lag, human ?? Humanizer.Off, callers: [])
+        : this(backend, macro, control ?? new RunControl(), lag, human ?? Humanizer.Off, callers: [], arguments: null, callerValues: null)
     {
     }
 
@@ -40,15 +44,22 @@ public sealed class MacroAction : IInputAction
     /// run one of them again is left out (its line does nothing), so a loop of functions can't
     /// go on for ever. Empty for the macro the run started with.
     /// </param>
-    MacroAction(IInputBackend backend, Macro macro, RunControl control, LagGovernor? lag, Humanizer human, IReadOnlyList<string> callers)
+    /// <param name="arguments">For a function: the values its Function line gives its parameters.</param>
+    /// <param name="callerValues">For a function: the parameter values of the macro running it, for "{name}" arguments.</param>
+    MacroAction(IInputBackend backend, Macro macro, RunControl control, LagGovernor? lag, Humanizer human, IReadOnlyList<string> callers,
+        IReadOnlyDictionary<string, string>? arguments, IReadOnlyDictionary<string, string>? callerValues)
     {
         this.backend = backend;
         this.control = control;
         this.lag = lag;
         this.human = human;
         nested = callers.Count > 0;
-        // Snapshot so edits made in the UI while this runs can't mutate what's executing.
-        steps = new List<MacroStep>(macro.Steps);
+        labelPrefix = nested ? "“" + callers[^1] + "” " : "";
+
+        // Parameters get their values now, once; the lines are copies with those values filled in
+        // (a copy also keeps edits made in the UI while this runs out of what's executing).
+        values = MacroParameters.Resolve(macro.Parameters, arguments, callerValues);
+        steps = MacroParameters.Apply(macro.Steps, values);
         blocks = MacroBlocks.Analyze(steps);
 
         // Functions are read from the library now, once, like the lines themselves.
@@ -56,12 +67,27 @@ public sealed class MacroAction : IInputAction
         foreach (var step in steps)
         {
             if (step.Kind != StepKind.Function || functions.ContainsKey(step)) continue;
-            string name = step.MacroName ?? "";
-            bool loops = chain.Contains(name, StringComparer.OrdinalIgnoreCase) || chain.Count >= MaxFunctionDepth;
-            var called = loops || name.Length == 0 ? null : MacroLibrary.Load(name);
-            functions[step] = called == null ? null
-                : new MacroAction(backend, called, control, lag, human, [.. chain, name]);
+            functions[step] = Load(step.MacroName, step.Arguments, chain);
         }
+
+        // Triggers belong to the macro the run started with; a function's own triggers don't run.
+        if (!nested)
+            for (int t = 0; t < macro.Triggers.Count; t++)
+            {
+                var trigger = macro.Triggers[t];
+                if (!trigger.Enabled) continue;
+                triggers.Add(new TriggerState(trigger, t + 1, MacroParameters.Apply(trigger.Condition, values),
+                    Load(trigger.MacroName, trigger.Arguments, chain)));
+            }
+    }
+
+    /// <summary>A saved macro ready to run as a function; null when it can't be (missing, or it would run itself).</summary>
+    MacroAction? Load(string? name, IReadOnlyDictionary<string, string>? arguments, IReadOnlyList<string> chain)
+    {
+        name ??= "";
+        bool loops = chain.Contains(name, StringComparer.OrdinalIgnoreCase) || chain.Count >= MaxFunctionDepth;
+        var called = loops || name.Length == 0 ? null : MacroLibrary.Load(name);
+        return called == null ? null : new MacroAction(backend, called, control, lag, human, [.. chain, name], arguments, values);
     }
 
     /// <summary>How deep functions may run inside functions.</summary>
@@ -70,11 +96,14 @@ public sealed class MacroAction : IInputAction
     /// <summary>Set for a function's lines: a go-to-line pressed meanwhile is for the macro that ran it.</summary>
     readonly bool nested;
 
+    /// <summary>This macro's parameter values, by name.</summary>
+    readonly Dictionary<string, string> values;
+
     /// <summary>Each Function line's macro, ready to run; null when it can't be (missing, or it would run itself).</summary>
     readonly Dictionary<MacroStep, MacroAction?> functions = new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>Decoded pictures for image checks, by check; decoded once, not on every pass.</summary>
-    readonly Dictionary<MacroStep, ImageTemplate?> templates = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Decoded pictures for image checks, by check; decoded once, not on every pass. Shared with watchers.</summary>
+    readonly ConcurrentDictionary<MacroStep, ImageTemplate?> templates = new(ReferenceEqualityComparer.Instance);
 
     readonly MacroBlocks blocks;
 
@@ -98,6 +127,30 @@ public sealed class MacroAction : IInputAction
         public double LastCheckMs { get; set; } = now;
         /// <summary>When the current round began.</summary>
         public double RoundStartMs { get; set; } = now;
+
+        // A While watching its condition while its lines run (see WatchMode).
+        /// <summary>Stops the watcher.</summary>
+        public CancellationTokenSource? WatchStop { get; set; }
+        /// <summary>Stop when found: cancelled by the watcher to cut the loop's lines off. The lines run under its token.</summary>
+        public CancellationTokenSource? Cut { get; set; }
+        int found;
+        /// <summary>Set by the watcher once the condition stopped being true (or a stop-at-once loop ran out of time).</summary>
+        public bool Found { get => Volatile.Read(ref found) == 1; set => Volatile.Write(ref found, value ? 1 : 0); }
+        public bool Watching => WatchStop != null;
+        /// <summary>Its lines were cut off by its own watcher (or by stopping).</summary>
+        public bool WasCut => Cut?.IsCancellationRequested == true;
+
+        public void Close()
+        {
+            var stop = WatchStop;
+            WatchStop = null;
+            try { stop?.Cancel(); } catch (ObjectDisposedException) { }
+            var cut = Cut;
+            Cut = null;
+            // The watcher may still be finishing a look; it ignores a disposed source.
+            if (cut != null) Task.Delay(5_000).ContinueWith(_ => cut.Dispose());
+            stop?.Dispose();
+        }
     }
 
     readonly Stopwatch clock = Stopwatch.StartNew();
@@ -114,18 +167,38 @@ public sealed class MacroAction : IInputAction
         if (blocks.Problem != null) return;
 
         var loops = new List<Loop>();
+        var watching = StartTriggers(cancel);
         try
         {
             int i = 0;
             while (i < steps.Count)
             {
                 if (cancel.IsCancellationRequested) return;
+                if (Volatile.Read(ref endRunRequested))
+                {
+                    EndRun = true;
+                    return;
+                }
+                // A loop that stops when found was cut off: carry on after its End while.
+                int cut = loops.FindIndex(loop => loop.WasCut);
+                if (cut >= 0)
+                {
+                    i = blocks.End[loops[cut].Start] + 1;
+                    CloseFrom(loops, cut);
+                    continue;
+                }
+                var token = TokenOf(loops, cancel);
+                ParkForTriggers(token);
+                if (token.IsCancellationRequested) continue;
+
                 Volatile.Write(ref currentStepIndex, i);
                 Quiet(true);
-                if (!control.BeforeLine(cancel))
+                if (!control.BeforeLine(token))
                 {
+                    if (cancel.IsCancellationRequested) return;
+                    if (token.IsCancellationRequested) continue;   // cut off: see the top
                     // A go-to-line names a line of the macro the run started with: leave it for that one.
-                    if (cancel.IsCancellationRequested || nested) return;
+                    if (nested) return;
                     if (control.TakeJump() is { } jumpTo) i = Jump(loops, jumpTo);
                     continue;
                 }
@@ -134,7 +207,7 @@ public sealed class MacroAction : IInputAction
                 switch (step.Kind)
                 {
                     case StepKind.If:
-                        i = TakeBranch(i, cancel);
+                        i = TakeBranch(i, token);
                         continue;
 
                     // Reached by finishing the part above it: that part ran, so skip the rest of the If.
@@ -146,12 +219,13 @@ public sealed class MacroAction : IInputAction
                     {
                         Drop(loops, i);
                         var loop = new Loop(i, Now);
-                        bool holds = Holds(step, cancel);
-                        if (cancel.IsCancellationRequested) return;
+                        bool holds = Holds(step, token, i);
+                        if (token.IsCancellationRequested) continue;
                         loop.LastCheckMs = Now;
                         if (holds)
                         {
                             loops.Add(loop);
+                            Watch(loop, step, i, token);
                             i++;
                         }
                         else i = blocks.End[i] + 1;
@@ -164,31 +238,69 @@ public sealed class MacroAction : IInputAction
                         var opener = steps[start];
                         var loop = Find(loops, start, Now);
                         double Ran() => Now - loop.StartMs;
+
+                        if (loop.Watching)
+                        {
+                            // Its watcher looks while the lines run; here only its word counts.
+                            if (loop.Found || (opener.LimitMs > 0 && Ran() >= opener.LimitMs))
+                            {
+                                Close(loops, loop);
+                                i++;
+                                continue;
+                            }
+                            // Rounds keep the pace they had when the condition was only looked at
+                            // here: none starts sooner than the interval after the last one began
+                            // (and never flat out). Found meanwhile, it ends without another round.
+                            double pace = Math.Max(1, opener.IntervalMs) - (Now - loop.RoundStartMs);
+                            bool cutShort = false;
+                            while (pace >= 1 && !loop.Found)
+                            {
+                                if (!control.Sleep((int)Math.Ceiling(Math.Min(pace, 15)), token)) { cutShort = true; break; }
+                                if (opener.LimitMs > 0 && Ran() >= opener.LimitMs) break;
+                                pace = Math.Max(1, opener.IntervalMs) - (Now - loop.RoundStartMs);
+                            }
+                            if (cutShort) continue;   // see the top
+                            if (loop.Found || (opener.LimitMs > 0 && Ran() >= opener.LimitMs))
+                            {
+                                Close(loops, loop);
+                                i++;
+                                continue;
+                            }
+                            loop.RoundStartMs = Now;
+                            i = start + 1;
+                            continue;
+                        }
+
                         if (opener.LimitMs > 0 && Ran() >= opener.LimitMs)
                         {
-                            loops.Remove(loop);
+                            Close(loops, loop);
                             i++;
                             continue;
                         }
                         // Look again no sooner than the loop's interval after the last look.
                         double rest = opener.IntervalMs - (Now - loop.LastCheckMs);
                         if (opener.LimitMs > 0) rest = Math.Min(rest, opener.LimitMs - Ran());
-                        if (rest >= 1 && !control.Sleep((int)Math.Ceiling(rest), cancel)) continue;   // cut short: see the top
+                        if (rest >= 1 && !control.Sleep((int)Math.Ceiling(rest), token)) continue;   // cut short: see the top
                         if (opener.LimitMs > 0 && Ran() >= opener.LimitMs)
                         {
-                            loops.Remove(loop);
+                            Close(loops, loop);
                             i++;
                             continue;
                         }
 
                         Volatile.Write(ref currentStepIndex, start);
-                        bool holds = Holds(opener, cancel);
+                        bool holds = Holds(opener, token, start);
                         loop.LastCheckMs = Now;
-                        if (cancel.IsCancellationRequested) return;
-                        if (holds) i = start + 1;
+                        if (token.IsCancellationRequested) continue;
+                        if (holds)
+                        {
+                            // Jumped into from outside, a watching loop starts watching now.
+                            Watch(loop, opener, start, token);
+                            i = start + 1;
+                        }
                         else
                         {
-                            loops.Remove(loop);
+                            Close(loops, loop);
                             i++;
                         }
                         continue;
@@ -220,12 +332,12 @@ public sealed class MacroAction : IInputAction
                             : loop.Rounds >= opener.Count;
                         if (done)
                         {
-                            loops.Remove(loop);
+                            Close(loops, loop);
                             i++;
                             continue;
                         }
                         // A timed loop whose round takes no time at all would spin flat out.
-                        if (opener.ForSeconds && Now - loop.RoundStartMs < 1 && !control.Sleep(1, cancel)) continue;
+                        if (opener.ForSeconds && Now - loop.RoundStartMs < 1 && !control.Sleep(1, token)) continue;
                         loop.RoundStartMs = Now;
                         i = start + 1;
                         continue;
@@ -235,7 +347,7 @@ public sealed class MacroAction : IInputAction
                     {
                         int target = Math.Clamp(step.Line, 1, steps.Count) - 1;
                         // A loop made of jumps could otherwise spin flat out; 1 ms costs nothing next to a step.
-                        if (target <= i && !control.Sleep(1, cancel)) continue;
+                        if (target <= i && !control.Sleep(1, token)) continue;
                         i = Jump(loops, target);
                         continue;
                     }
@@ -245,10 +357,11 @@ public sealed class MacroAction : IInputAction
                         return;
 
                     // The function's lines run here, whole; a Stop among them ends the whole run.
+                    // A loop around it that stops at once stops the function too.
                     case StepKind.Function:
                         if (functions.GetValueOrDefault(step) is { } function)
                         {
-                            function.Perform(cancel);
+                            function.Perform(token);
                             ActiveMs += function.ActiveMs;
                             if (function.EndRun)
                             {
@@ -265,11 +378,11 @@ public sealed class MacroAction : IInputAction
                     // Waits leave the mouse and keyboard free for another run, and can be paused
                     // or cut short by a go-to-line.
                     case StepKind.Wait:
-                        if (!control.Sleep(human.Vary(human.Spread(step.DurationMs, step.VaryMs)), cancel)) continue;
+                        if (!control.Sleep(human.Vary(human.Spread(step.DurationMs, step.VaryMs)), token)) continue;
                         break;
 
                     default:
-                        RunInput(step, cancel);
+                        RunInput(step, token, i);
                         break;
                 }
                 i++;
@@ -277,6 +390,8 @@ public sealed class MacroAction : IInputAction
         }
         finally
         {
+            CloseFrom(loops, 0);
+            watching?.Dispose();
             Quiet(false);
             Volatile.Write(ref currentStepIndex, -1);
         }
@@ -287,6 +402,68 @@ public sealed class MacroAction : IInputAction
         if (lag != null) lag.Quiet = quiet;
     }
 
+    /// <summary>The token the next line runs under: the innermost loop that stops at once when found, or the run's own.</summary>
+    static CancellationToken TokenOf(List<Loop> loops, CancellationToken run)
+    {
+        for (int k = loops.Count - 1; k >= 0; k--)
+            if (loops[k].Cut is { } cut)
+            {
+                try { return cut.Token; }
+                catch (ObjectDisposedException) { }
+            }
+        return run;
+    }
+
+    /// <summary>
+    /// Starts watching a While's condition while its lines run, unless it only looks after each
+    /// round (or already watches). Once the condition stops being true the watcher marks the loop
+    /// found, and for "stop when found" cuts its lines off on the spot.
+    /// </summary>
+    void Watch(Loop loop, MacroStep opener, int line, CancellationToken token)
+    {
+        if (opener.Watch == WatchMode.AfterRound || loop.Watching) return;
+        var stop = new CancellationTokenSource();
+        loop.WatchStop = stop;
+        if (opener.Watch == WatchMode.StopAtOnce) loop.Cut = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var cut = loop.Cut;
+        var stopToken = stop.Token;
+        Task.Run(() =>
+        {
+            int gap = Math.Max(1, opener.IntervalMs);   // 0 = nonstop, with a breath between looks
+            while (!stopToken.WaitHandle.WaitOne(gap))
+            {
+                if (control.IsPaused) continue;
+                bool timeUp = opener.Watch == WatchMode.StopAtOnce && opener.LimitMs > 0 && Now - loop.StartMs >= opener.LimitMs;
+                if (!timeUp)
+                {
+                    bool holds = Holds(opener, stopToken, line);
+                    if (stopToken.IsCancellationRequested) return;
+                    if (holds) continue;
+                }
+                loop.Found = true;
+                try { cut?.Cancel(); } catch (ObjectDisposedException) { }
+                return;
+            }
+        }, CancellationToken.None);
+    }
+
+    void Close(List<Loop> loops, Loop loop)
+    {
+        int at = loops.IndexOf(loop);
+        if (at >= 0) CloseFrom(loops, at);
+        else loop.Close();
+    }
+
+    /// <summary>Ends the loop at <paramref name="from"/> and every loop inside it.</summary>
+    static void CloseFrom(List<Loop> loops, int from)
+    {
+        for (int k = loops.Count - 1; k >= from; k--)
+        {
+            loops[k].Close();
+            loops.RemoveAt(k);
+        }
+    }
+
     /// <summary>
     /// Carries on from line <paramref name="target"/> (from 0). Leaving a loop ends it; loops the
     /// target is inside keep going. Returns the target.
@@ -294,7 +471,13 @@ public sealed class MacroAction : IInputAction
     int Jump(List<Loop> loops, int target)
     {
         target = Math.Clamp(target, 0, Math.Max(0, steps.Count - 1));
-        loops.RemoveAll(loop => target < loop.Start || target > blocks.End[loop.Start]);
+        for (int k = loops.Count - 1; k >= 0; k--)
+        {
+            var loop = loops[k];
+            if (target >= loop.Start && target <= blocks.End[loop.Start]) continue;
+            loop.Close();
+            loops.RemoveAt(k);
+        }
         return target;
     }
 
@@ -312,8 +495,8 @@ public sealed class MacroAction : IInputAction
             {
                 case StepKind.If or StepKind.ElseIf:
                     Volatile.Write(ref currentStepIndex, part);
-                    if (Holds(step, cancel)) return part + 1;
-                    if (cancel.IsCancellationRequested) return steps.Count;
+                    if (Holds(step, cancel, part)) return part + 1;
+                    if (cancel.IsCancellationRequested) return index;   // cut off before deciding: the top sorts it out
                     part = blocks.Next[part];
                     break;
                 default:
@@ -323,17 +506,23 @@ public sealed class MacroAction : IInputAction
         }
     }
 
-    ImageTemplate? TemplateOf(MacroStep check)
-    {
-        if (!templates.TryGetValue(check, out var template))
-            templates[check] = template = check.Target == CheckTarget.Image ? ImageTemplate.FromBase64(check.ImagePng) : null;
-        return template;
-    }
+    ImageTemplate? TemplateOf(MacroStep check) =>
+        templates.GetOrAdd(check, c => c.Target == CheckTarget.Image ? ImageTemplate.FromBase64(c.ImagePng) : null);
 
     /// <summary>Whether a line's condition is true on screen right now.</summary>
-    bool Holds(MacroStep step, CancellationToken cancel) =>
-        step.Condition != null && step.Condition.Evaluate(check =>
-            !cancel.IsCancellationRequested && ScreenCheck.Find(check, TemplateOf(check)) != null);
+    bool Holds(MacroStep step, CancellationToken cancel, int line) =>
+        step.Condition != null && Holds(step.Condition, cancel, labelPrefix + "line " + (line + 1));
+
+    bool Holds(Condition condition, CancellationToken cancel, string label) =>
+        condition.Evaluate(check => !cancel.IsCancellationRequested && See(check, label, measure: false) != null);
+
+    /// <summary>One look for a check, reported to the live view.</summary>
+    Found? See(MacroStep check, string label, bool measure)
+    {
+        var result = ScreenCheck.Look(check, TemplateOf(check), measure);
+        LiveChecks.Report(check, result, label);
+        return result.Hit;
+    }
 
     /// <summary>The running loop that starts at <paramref name="start"/>. One jumped into from outside starts now.</summary>
     static Loop Find(List<Loop> loops, int start, double now)
@@ -342,7 +531,7 @@ public sealed class MacroAction : IInputAction
         if (at >= 0)
         {
             // Anything opened after it and still listed was left without finishing.
-            loops.RemoveRange(at + 1, loops.Count - at - 1);
+            CloseFrom(loops, at + 1);
             return loops[at];
         }
         var fresh = new Loop(start, now);
@@ -351,29 +540,149 @@ public sealed class MacroAction : IInputAction
     }
 
     /// <summary>Forgets the loop starting at <paramref name="start"/>, so reaching its first line again starts it over.</summary>
-    static void Drop(List<Loop> loops, int start) => loops.RemoveAll(loop => loop.Start == start);
+    static void Drop(List<Loop> loops, int start)
+    {
+        for (int k = loops.Count - 1; k >= 0; k--)
+            if (loops[k].Start == start)
+            {
+                loops[k].Close();
+                loops.RemoveAt(k);
+            }
+    }
+
+    // ---------------------------------------------------------------- triggers
+
+    /// <summary>A trigger as this run uses it.</summary>
+    sealed class TriggerState(MacroTrigger trigger, int number, Condition? condition, MacroAction? action)
+    {
+        public MacroTrigger Trigger { get; } = trigger;
+        public int Number { get; } = number;
+        public Condition? Condition { get; } = condition;
+        public MacroAction? Action { get; } = action;
+        /// <summary>When it last ran (Every), on the action's clock.</summary>
+        public double LastMs { get; set; } = double.NaN;
+        /// <summary>When seen: ready to fire again (its condition has been false since it last fired).</summary>
+        public bool Armed { get; set; } = true;
+    }
+
+    readonly List<TriggerState> triggers = [];
+    /// <summary>One trigger runs at a time.</summary>
+    readonly object triggerTurn = new();
+    /// <summary>Triggers waiting for the macro to hold still, or running.</summary>
+    int triggersWanted;
+    /// <summary>Set by the macro while it's held between lines for a trigger.</summary>
+    readonly ManualResetEventSlim parked = new(false);
+    /// <summary>Set by a trigger whose function ran a Stop line: the macro ends.</summary>
+    bool endRunRequested;
+
+    /// <summary>Starts the triggers' watchers for this pass; disposing stops them and waits for them.</summary>
+    IDisposable? StartTriggers(CancellationToken cancel)
+    {
+        if (triggers.Count == 0) return null;
+        Volatile.Write(ref endRunRequested, false);
+        var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        var tasks = triggers.Select(t => Task.Run(() => WatchTrigger(t, stop.Token, cancel), CancellationToken.None)).ToArray();
+        return new Stopper(() =>
+        {
+            stop.Cancel();
+            try { Task.WaitAll(tasks, 10_000); } catch (AggregateException) { }
+            stop.Dispose();
+        });
+    }
+
+    sealed class Stopper(Action stop) : IDisposable
+    {
+        public void Dispose() => stop();
+    }
+
+    void WatchTrigger(TriggerState state, CancellationToken stop, CancellationToken run)
+    {
+        var trigger = state.Trigger;
+        int gap = Math.Max(1, trigger.IntervalMs);
+        if (trigger.Kind == TriggerKind.Every && double.IsNaN(state.LastMs)) state.LastMs = Now;
+        while (!stop.IsCancellationRequested)
+        {
+            int wait = trigger.Kind == TriggerKind.Every
+                ? (int)Math.Clamp(state.LastMs + gap - Now, 1, gap)
+                : gap;
+            if (stop.WaitHandle.WaitOne(wait)) return;
+            if (control.IsPaused || state.Action == null) continue;
+
+            bool fire;
+            if (trigger.Kind == TriggerKind.Every) fire = Now - state.LastMs >= gap;
+            else
+            {
+                bool holds = state.Condition != null && Holds(state.Condition, stop, "trigger " + state.Number);
+                if (stop.IsCancellationRequested) return;
+                fire = holds && state.Armed;
+                state.Armed = !holds;
+            }
+            if (!fire) continue;
+            RunTrigger(state, stop, run);
+            state.LastMs = Now;
+        }
+    }
+
+    /// <summary>Holds the macro between lines, runs the trigger's function, and lets the macro go on.</summary>
+    void RunTrigger(TriggerState state, CancellationToken stop, CancellationToken run)
+    {
+        lock (triggerTurn)
+        {
+            Interlocked.Increment(ref triggersWanted);
+            try
+            {
+                // Wait for the macro to reach the end of the line it's on.
+                if (WaitHandle.WaitAny([parked.WaitHandle, stop.WaitHandle]) != 0) return;
+                state.Action!.Perform(run);
+                if (state.Action.EndRun) Volatile.Write(ref endRunRequested, true);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref triggersWanted);
+            }
+        }
+    }
+
+    /// <summary>The macro's side: while a trigger wants a turn, wait here, between lines.</summary>
+    void ParkForTriggers(CancellationToken cancel)
+    {
+        if (Volatile.Read(ref triggersWanted) == 0) return;
+        parked.Set();
+        try
+        {
+            while (Volatile.Read(ref triggersWanted) > 0 && !cancel.IsCancellationRequested)
+                cancel.WaitHandle.WaitOne(5);
+        }
+        finally
+        {
+            parked.Reset();
+        }
+    }
+
+    // ---------------------------------------------------------------- input
 
     /// <summary>
-    /// A click, drag, move or key press. Any screen check aiming it looks first, outside the input
-    /// lock; if it finds nothing the line is skipped. Then the gesture runs whole, before another
-    /// run's gesture can start.
+    /// A click, drag, move, scroll or key press. Any screen check aiming it looks first, outside
+    /// the input lock; if it finds nothing the line is skipped. Then the gesture runs whole, before
+    /// another run's gesture can start (a loop that stops at once can cut a held key or drag short).
     /// </summary>
-    void RunInput(MacroStep step, CancellationToken cancel)
+    void RunInput(MacroStep step, CancellationToken cancel, int line)
     {
         var from = step.From;
         var to = step.To;
         PixelRect? fromBox = null, toBox = null;
         if (step.Kind is StepKind.Click or StepKind.Drag)
         {
+            string label = labelPrefix + "line " + (line + 1);
             if (step.FromCheck != null)
             {
-                if (ScreenCheck.Find(step.FromCheck, TemplateOf(step.FromCheck), measure: true) is not { } found) return;
+                if (See(step.FromCheck, label, measure: true) is not { } found) return;
                 from = ScreenCheck.SpotIn(step.FromCheck, found.Box);
                 fromBox = found.Box;
             }
             if (step.Kind == StepKind.Drag && step.ToCheck != null)
             {
-                if (ScreenCheck.Find(step.ToCheck, TemplateOf(step.ToCheck), measure: true) is not { } found) return;
+                if (See(step.ToCheck, label, measure: true) is not { } found) return;
                 to = ScreenCheck.SpotIn(step.ToCheck, found.Box);
                 toBox = found.Box;
             }
@@ -406,6 +715,23 @@ public sealed class MacroAction : IInputAction
                         using (aside)
                             backend.SendClick(step.Button, Math.Max(1, step.ClickCount),
                                 human.Vary(human.Spread(Math.Max(0, step.HoldMs), step.VaryMs)));
+                        break;
+                    }
+
+                    case StepKind.Scroll:
+                    {
+                        IDisposable? aside = null;
+                        if (!step.AtCursor)
+                        {
+                            human.MoveTo(backend, from, cancel);
+                            human.Settle(cancel);
+                            aside = OwnWindows.StepAside(from);
+                        }
+                        int notches = Math.Max(0, step.Notches);
+                        using (aside)
+                            backend.SendScroll(
+                                step.ScrollDirection switch { ScrollDirection.Up => notches, ScrollDirection.Down => -notches, _ => 0 },
+                                step.ScrollDirection switch { ScrollDirection.Right => notches, ScrollDirection.Left => -notches, _ => 0 });
                         break;
                     }
 

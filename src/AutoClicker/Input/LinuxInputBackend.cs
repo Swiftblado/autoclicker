@@ -69,6 +69,23 @@ sealed class LinuxInputBackend : IInputBackend
         X11.XFlush(display);
     }
 
+    public void SendScroll(int up, int right)
+    {
+        if (!IsAvailable) return;
+        // X11 has no wheel events: the wheel is buttons 4 (up), 5 (down), 6 (left) and 7 (right).
+        void Notches(uint button, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                XTest.XTestFakeButtonEvent(display, button, true, 0);
+                XTest.XTestFakeButtonEvent(display, button, false, 0);
+            }
+        }
+        Notches(up > 0 ? 4u : 5u, Math.Abs(up));
+        Notches(right > 0 ? 7u : 6u, Math.Abs(right));
+        X11.XFlush(display);
+    }
+
     public void SendMouseButton(ClickButton button, bool down)
     {
         if (!IsAvailable) return;

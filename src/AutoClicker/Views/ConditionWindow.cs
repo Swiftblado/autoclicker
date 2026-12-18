@@ -20,7 +20,7 @@ namespace AutoClicker.Views;
 /// </summary>
 sealed class ConditionWindow : Window
 {
-    public sealed record Result(Condition Condition, int IntervalMs, int LimitMs);
+    public sealed record Result(Condition Condition, int IntervalMs, int LimitMs, WatchMode Watch);
 
     static readonly IBrush Muted = new SolidColorBrush(Color.Parse("#8B95A7"));
     static readonly IBrush Warning = new SolidColorBrush(Color.Parse("#FBBF24"));
@@ -44,6 +44,24 @@ sealed class ConditionWindow : Window
         Minimum = 0, Maximum = 86_400, Width = 90, FormatString = "0.##", Increment = 1, VerticalAlignment = VerticalAlignment.Center,
         [ToolTip.TipProperty] = "After this long the loop stops even if the condition is still true, and the macro carries on after End while. 0 lets it loop for as long as the condition holds."
     };
+    /// <summary>The three ways a While watches its condition; exactly one is on.</summary>
+    readonly ToggleButton[] watchToggles =
+    [
+        WatchToggle("Stop when found", "Looks while the loop's lines run. The moment the condition stops being true, the loop stops where it is (a held key or drag is let go, a function running inside is stopped too) and the macro carries on after End while."),
+        WatchToggle("Finish loop when found", "Looks while the loop's lines run. Once the condition stops being true, the round in progress finishes and the loop ends after it, without going round again."),
+        WatchToggle("Only check after every round", "Looks only at End while, after each whole round, like loops did before: the round that's running never notices a change.")
+    ];
+    /// <summary>The mode each toggle above stands for, in the same order.</summary>
+    static readonly WatchMode[] WatchOrder = [WatchMode.StopAtOnce, WatchMode.FinishRound, WatchMode.AfterRound];
+    WatchMode watch;
+    readonly TextBlock watchHint = new() { Foreground = Muted, TextWrapping = TextWrapping.Wrap, MaxWidth = 620 };
+
+    static ToggleButton WatchToggle(string text, string tip) => new()
+    {
+        Content = text, Padding = new Thickness(10, 4), HorizontalContentAlignment = HorizontalAlignment.Center,
+        [ToolTip.TipProperty] = tip
+    };
+
     readonly TextBlock busyWarning = new()
     {
         Text = "Checking this often uses a lot of CPU, especially for image checks, and can slow down your computer or the app you're automating.",
@@ -74,11 +92,19 @@ sealed class ConditionWindow : Window
     /// is the line's name ("If", "Else if", "While").
     /// </summary>
     public static Task<Result?> EditAsync(Window owner, IInputBackend backend, string heading, Condition? existing,
-        bool isWhile, int intervalMs = MacroStep.DefaultIntervalMs, int limitMs = MacroStep.DefaultLimitMs) =>
-        new ConditionWindow(owner, backend, heading, existing, isWhile, intervalMs, limitMs).ShowDialog<Result?>(owner);
+        bool isWhile, int intervalMs = MacroStep.DefaultIntervalMs, int limitMs = MacroStep.DefaultLimitMs, WatchMode watch = WatchMode.FinishRound) =>
+        new ConditionWindow(owner, backend, heading, existing, isWhile, intervalMs, limitMs, watch).ShowDialog<Result?>(owner);
 
-    ConditionWindow(Window owner, IInputBackend backend, string heading, Condition? existing, bool isWhile, int intervalMs, int limitMs)
+    ConditionWindow(Window owner, IInputBackend backend, string heading, Condition? existing, bool isWhile, int intervalMs, int limitMs, WatchMode watch)
     {
+        this.watch = watch;
+        for (int k = 0; k < watchToggles.Length; k++)
+        {
+            var mode = WatchOrder[k];
+            // Clicking the one that's on leaves it on: one must always be chosen.
+            watchToggles[k].Click += (_, _) => SetWatch(mode);
+        }
+        SetWatch(watch);
         this.backend = backend;
         this.heading = heading;
         this.isWhile = isWhile;
@@ -143,10 +169,15 @@ sealed class ConditionWindow : Window
         if (isWhile)
         {
             body.Children.Add(Section("Looping"));
+            var toggles = Row(watchToggles);
+            toggles.Spacing = 4;
+            body.Children.Add(toggles);
+            body.Children.Add(watchHint);
             body.Children.Add(Row(Label("Check the condition every"), interval, Label("ms   (0 = nonstop)")));
             body.Children.Add(busyWarning);
             body.Children.Add(Row(Label("Stop looping after"), limit, Label("s   (0 = no limit)")));
-            body.Children.Add(Hint("The loop goes round while the condition is true. When time runs out it stops, and the macro carries on after End while."));
+            body.Children.Add(Hint("The loop goes round while the condition is true. A round never starts sooner than the check time after the last one began. " +
+                                   "When time runs out it stops (with Stop when found, at once; otherwise after the round), and the macro carries on after End while."));
         }
 
         var footer = new Border
@@ -235,7 +266,25 @@ sealed class ConditionWindow : Window
             Rebuild();
         };
 
-        return new StackPanel { Spacing = 6, Children = { items, Row(addCheck, addGroup) } };
+        var paste = new Button
+        {
+            Content = "Paste check",
+            [ToolTip.TipProperty] = "Adds a copied screen check at the end of this list. Copy one with Copy here, or in any screen check window."
+        };
+        paste.Click += async (_, _) =>
+        {
+            if (await AppClipboard.GetCheckAsync(this) is not { } check)
+            {
+                ShowProblem("Nothing to paste: copy a screen check first.");
+                return;
+            }
+            var item = Condition.Of(check);
+            if (group.Items.Count > 0) item.Link = LogicJoin.And;
+            group.Items.Add(item);
+            Rebuild();
+        };
+
+        return new StackPanel { Spacing = 6, Children = { items, Row(addCheck, addGroup, paste) } };
     }
 
     /// <summary>"and | or" between item <paramref name="index"/> and the one above it.</summary>
@@ -324,6 +373,20 @@ sealed class ConditionWindow : Window
         };
         var remove = new Button { Content = "Remove", [ToolTip.TipProperty] = "Takes this check out of the condition." };
         remove.Click += (_, _) => { parent.Items.Remove(item); Rebuild(); };
+        var duplicate = new Button { Content = "Duplicate", [ToolTip.TipProperty] = "Adds a copy of this check right below it, joined with \"and\"." };
+        duplicate.Click += (_, _) =>
+        {
+            var copy = item.Clone();
+            copy.Link = LogicJoin.And;
+            parent.Items.Insert(parent.Items.IndexOf(item) + 1, copy);
+            Rebuild();
+        };
+        var copyButton = new Button { Content = "Copy", [ToolTip.TipProperty] = "Copies this check, to paste into another condition, a click's or drag's screen check, or a trigger." };
+        copyButton.Click += async (_, _) =>
+        {
+            await AppClipboard.SetAsync(this, Macro.CheckToText(check));
+            testResult.Text = "Copied the check.";
+        };
 
         var swatch = new Border
         {
@@ -332,7 +395,8 @@ sealed class ConditionWindow : Window
                 ? new SolidColorBrush(Color.FromRgb(r, g, b))
                 : Muted
         };
-        return Row(NotBox(item, "True when this check finds nothing, and false when it finds its target."), swatch, text, edit, remove);
+        text.Width = 260;
+        return Row(NotBox(item, "True when this check finds nothing, and false when it finds its target."), swatch, text, edit, duplicate, copyButton, remove);
     }
 
     async Task AddCheckAsync(Condition group)
@@ -351,6 +415,18 @@ sealed class ConditionWindow : Window
         finally { editingCheck = false; }
     }
 
+    void SetWatch(WatchMode mode)
+    {
+        watch = mode;
+        for (int k = 0; k < watchToggles.Length; k++) watchToggles[k].IsChecked = WatchOrder[k] == mode;
+        watchHint.Text = mode switch
+        {
+            WatchMode.StopAtOnce => "Found means the condition stopped being true. It's looked at while the lines run, and the loop is cut off on the spot.",
+            WatchMode.AfterRound => "The condition is only looked at after each whole round.",
+            _ => "Found means the condition stopped being true. It's looked at while the lines run; the round finishes, and then the loop ends."
+        };
+    }
+
     void UpdateWarning() => busyWarning.IsVisible = isWhile && (interval.Value ?? 0) < MacroStep.BusyIntervalMs;
 
     // ---------------------------------------------------------------- finishing
@@ -367,7 +443,7 @@ sealed class ConditionWindow : Window
         if (root.Problem() is { } trouble) { ShowProblem(trouble); return; }
         var condition = root.Clone();
         condition.FixLinks();
-        Close(new Result(condition, (int)(interval.Value ?? 0), (int)Math.Round((limit.Value ?? 0) * 1000)));
+        Close(new Result(condition, (int)(interval.Value ?? 0), (int)Math.Round((limit.Value ?? 0) * 1000), watch));
     }
 
     async Task TestAsync()

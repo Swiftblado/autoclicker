@@ -74,6 +74,22 @@ sealed class CheckStepWindow : Window
     readonly NumericUpDown tolerance = Number(0, 255, ColorMatch.DefaultTolerance, 60);
     readonly NumericUpDown patchSize = Number(1, MacroStep.MaxPatchSize, 1, 60);
     readonly StackPanel patchRow = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    readonly StackPanel toleranceRow = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    readonly NumericUpDown matchPercent = Number(1, 100, MacroStep.DefaultMatchPercent, 60);
+    readonly StackPanel matchRow = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+
+    // Also require (a size or position, for checks that search an area)
+    readonly ComboBox measureBox = Combo(240, "Nothing more", "Where its middle is, across", "Where its middle is, up/down", "How wide it is", "How tall it is");
+    readonly ComboBox compareBox = Combo(110, "at least", "at most", "between");
+    readonly NumericUpDown measureMin = Number(-32000, 32000, 0, 80);
+    readonly NumericUpDown measureMax = Number(-32000, 32000, 0, 80);
+    readonly TextBlock measureAnd = new() { Text = "and", VerticalAlignment = VerticalAlignment.Center, Opacity = 0.8 };
+    readonly StackPanel measureRow = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    readonly TextBlock measureHint = new() { HorizontalAlignment = HorizontalAlignment.Left, Opacity = 0.7, TextWrapping = TextWrapping.Wrap, MaxWidth = 520 };
+    readonly StackPanel measurePanel = new() { Spacing = 6 };
+
+    /// <summary>Parameters tied to this check's settings; kept as they were (see Parameters…).</summary>
+    System.Collections.Generic.Dictionary<string, string>? uses;
 
     // Click at (only when the check aims a click or drag)
     readonly bool aim;
@@ -168,9 +184,38 @@ sealed class CheckStepWindow : Window
 
         atRow.Children.AddRange([Label("X"), atX, Label("Y"), atY, atPick]);
         areaRow.Children.AddRange([Label("X"), areaX, Label("Y"), areaY, Label("W"), areaW, Label("H"), areaH, areaDrag]);
+        toleranceRow.Children.AddRange([Label("Tolerance"), tolerance, Hint("0 = exact color; each of red, green, blue may be off by this much.")]);
+        matchRow.Children.AddRange([Label("Match at least"), matchPercent, Label("%"),
+            Hint("How alike the place found must look: 100% is identical. Brightness and contrast changes barely count; 85 to 95 suits most things.")]);
+        measureRow.Children.AddRange([compareBox, measureMin, measureAnd, measureMax, Label("px")]);
+        measurePanel.Children.AddRange([
+            Section("Also require"),
+            measureBox,
+            measureRow,
+            measureHint
+        ]);
         patchRow.Children.AddRange([Label("Solid patch"), patchSize, Label("px wide"),
             Hint("Only a square of the color this wide counts, so stray pixels where colors blend don't. 1 counts any pixel; 3 to 5 suits players and objects in games.")]);
 
+        var copy = new Button { Content = "Copy", [ToolTip.TipProperty] = "Copies this check as set up now, to paste into a condition, another screen check or a trigger." };
+        var paste = new Button { Content = "Paste", [ToolTip.TipProperty] = "Fills this window from a copied screen check." };
+        copy.Click += async (_, _) =>
+        {
+            await AppClipboard.SetAsync(this, Macro.CheckToText(Read()));
+            testResult.Text = "Copied the check.";
+        };
+        paste.Click += async (_, _) =>
+        {
+            if (await AppClipboard.GetCheckAsync(this) is not { } pasted) { ShowProblem("Nothing to paste: copy a screen check first."); return; }
+            // Where a click goes isn't part of what's looked for: keep this window's own.
+            if (!aim) { pasted.Spot = CheckSpot.Center; pasted.OffsetX = pasted.OffsetY = 0; }
+            else { pasted.Spot = (CheckSpot)Math.Max(0, spotBox.SelectedIndex); pasted.OffsetX = (int)(offsetX.Value ?? 0); pasted.OffsetY = (int)(offsetY.Value ?? 0); }
+            points.Clear();
+            Load(pasted);
+            UpdateVisibility();
+            ShowProblem(null);
+            testResult.Text = "Pasted.";
+        };
         var ok = new Button { Content = "OK", MinWidth = 90, IsDefault = true, HorizontalContentAlignment = HorizontalAlignment.Center, Classes = { "accent" } };
         var cancel = new Button { Content = "Cancel", MinWidth = 90, IsCancel = true, HorizontalContentAlignment = HorizontalAlignment.Center };
         ok.Click += (_, _) => Accept();
@@ -189,7 +234,14 @@ sealed class CheckStepWindow : Window
                 {
                     Row(testButton, testResult),
                     problem,
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { ok, cancel } }
+                    new DockPanel
+                    {
+                        Children =
+                        {
+                            new StackPanel { [DockPanel.DockProperty] = Dock.Right, Orientation = Orientation.Horizontal, Spacing = 8, Children = { ok, cancel } },
+                            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { copy, paste } }
+                        }
+                    }
                 }
             }
         };
@@ -202,6 +254,10 @@ sealed class CheckStepWindow : Window
         foreach (var box in new[] { atY, pointY, areaY }) ToolTip.SetTip(box, "Down the screen, in pixels from the top.");
         ToolTip.SetTip(areaW, "Width of the area to look in, in pixels.");
         ToolTip.SetTip(areaH, "Height of the area to look in, in pixels.");
+        ToolTip.SetTip(matchPercent, "How alike the place found must look to the image, from 1 to 100%. Lower finds it through more change (lighting, small animations); too low finds other things.");
+        ToolTip.SetTip(measureBox, "Besides being found, what's found must also be this wide or tall, or sit this far from the middle of the area. Measured on the whole patch of the color, the box around the points, or the image.");
+        ToolTip.SetTip(measureMin, "The smallest value that counts.");
+        ToolTip.SetTip(measureMax, "The largest value that counts.");
         ToolTip.SetTip(patchSize, "How wide a solid square of the color has to be to count, in pixels. 1 counts a single pixel.");
         ToolTip.SetTip(pointHex, "The point's color as a hex code, like #FF8800.");
         ToolTip.SetTip(offsetX, "How far right of the center to click; a negative number goes left.");
@@ -225,8 +281,10 @@ sealed class CheckStepWindow : Window
                 whereBox,
                 atRow,
                 areaRow,
-                Row(Label("Tolerance"), tolerance, Hint("0 = exact color; each of red, green, blue may be off by this much.")),
-                patchRow
+                    toleranceRow,
+                matchRow,
+                patchRow,
+                measurePanel
             }
         };
 
@@ -316,6 +374,8 @@ sealed class CheckStepWindow : Window
         targetBox.SelectionChanged += (_, _) => { FillWhereChoices(CheckAreaChosen()); UpdateVisibility(); };
         whereBox.SelectionChanged += (_, _) => UpdateVisibility();
         spotBox.SelectionChanged += (_, _) => UpdateVisibility();
+        measureBox.SelectionChanged += (_, _) => UpdateVisibility();
+        compareBox.SelectionChanged += (_, _) => UpdateVisibility();
 
         hexBox.TextChanged += (_, _) =>
         {
@@ -426,6 +486,28 @@ sealed class CheckStepWindow : Window
         atRow.IsVisible = target == CheckTarget.Color && where == CheckArea.Point;
         areaRow.IsVisible = where == CheckArea.Area;
         patchRow.IsVisible = target == CheckTarget.Color && where != CheckArea.Point;
+        toleranceRow.IsVisible = target != CheckTarget.Image;
+        matchRow.IsVisible = target == CheckTarget.Image;
+
+        measurePanel.IsVisible = where != CheckArea.Point;
+        var measure = (CheckMeasure)Math.Max(0, measureBox.SelectedIndex);
+        var compare = (CheckCompare)Math.Max(0, compareBox.SelectedIndex);
+        measureRow.IsVisible = measure != CheckMeasure.None;
+        measureMin.IsVisible = compare != CheckCompare.AtMost;
+        measureMax.IsVisible = compare != CheckCompare.AtLeast;
+        measureAnd.IsVisible = compare == CheckCompare.Between;
+        measureHint.IsVisible = measure != CheckMeasure.None;
+        measureHint.Text = measure switch
+        {
+            CheckMeasure.Across => "Pixels from the middle of the area to the middle of what's found: + is right of the middle, - is left. " +
+                                   "\"between -40 and 40\" means it's roughly in the middle." + (target == CheckTarget.Color ? " For a color, the biggest patch of it in the area is used." : ""),
+            CheckMeasure.UpDown => "Pixels from the middle of the area to the middle of what's found: + is above the middle, - is below." +
+                                   (target == CheckTarget.Color ? " For a color, the biggest patch of it in the area is used." : ""),
+            CheckMeasure.Width => "How wide what's found is, in pixels. Something on screen gets bigger as it gets closer." +
+                                  (target == CheckTarget.Color ? " For a color, the biggest patch of it in the area is used." : ""),
+            CheckMeasure.Height => "How tall what's found is, in pixels." + (target == CheckTarget.Color ? " For a color, the biggest patch of it in the area is used." : ""),
+            _ => ""
+        };
 
         var spot = (CheckSpot)Math.Max(0, spotBox.SelectedIndex);
         offsetRow.IsVisible = spot != CheckSpot.Center;
@@ -467,6 +549,12 @@ sealed class CheckStepWindow : Window
                 SetArea(new PixelRect(screen.X + screen.Width / 4, screen.Y + screen.Height / 4, screen.Width / 2, screen.Height / 2));
         }
         SetValue(tolerance, step.Tolerance);
+        SetValue(matchPercent, Math.Clamp(step.MatchPercent, 1, 100));
+        measureBox.SelectedIndex = (int)step.Measure;
+        compareBox.SelectedIndex = (int)step.Compare;
+        SetValue(measureMin, step.MeasureMin);
+        SetValue(measureMax, step.MeasureMax);
+        uses = step.Uses == null ? null : new(step.Uses);
         SetValue(patchSize, step.PatchSize);
         spotBox.SelectedIndex = (int)step.Spot;
         SetValue(offsetX, step.OffsetX);
@@ -495,8 +583,29 @@ sealed class CheckStepWindow : Window
             PatchSize = (int)(patchSize.Value ?? 1),
             Spot = aim ? (CheckSpot)Math.Max(0, spotBox.SelectedIndex) : CheckSpot.Center,
             OffsetX = aim ? (int)(offsetX.Value ?? 0) : 0,
-            OffsetY = aim ? (int)(offsetY.Value ?? 0) : 0
+            OffsetY = aim ? (int)(offsetY.Value ?? 0) : 0,
+            MatchPercent = (int)(matchPercent.Value ?? MacroStep.DefaultMatchPercent),
+            Measure = where == CheckArea.Point ? CheckMeasure.None : (CheckMeasure)Math.Max(0, measureBox.SelectedIndex),
+            Compare = (CheckCompare)Math.Max(0, compareBox.SelectedIndex),
+            MeasureMin = (int)(measureMin.Value ?? 0),
+            MeasureMax = (int)(measureMax.Value ?? 0),
+            Uses = KeptUses(where)
         };
+    }
+
+    /// <summary>The parameter ties this check came with, less any for settings it no longer has.</summary>
+    System.Collections.Generic.Dictionary<string, string>? KeptUses(CheckArea where)
+    {
+        if (uses == null) return null;
+        var probe = new MacroStep
+        {
+            Kind = StepKind.Check, Target = (CheckTarget)Math.Max(0, targetBox.SelectedIndex), Where = where,
+            Measure = where == CheckArea.Point ? CheckMeasure.None : (CheckMeasure)Math.Max(0, measureBox.SelectedIndex),
+            Compare = (CheckCompare)Math.Max(0, compareBox.SelectedIndex),
+            Spot = aim ? (CheckSpot)Math.Max(0, spotBox.SelectedIndex) : CheckSpot.Center
+        };
+        var kept = uses.Where(u => MacroParameters.FieldById(u.Key)?.AppliesTo(probe) == true).ToDictionary(u => u.Key, u => u.Value);
+        return kept.Count == 0 ? null : kept;
     }
 
     string? Problem(MacroStep step)
@@ -628,7 +737,7 @@ sealed class CheckStepWindow : Window
         testResult.Text = "Looking…";
 
         var template = image;
-        Found? found;
+        LookResult look;
         long ms;
         // One test at a time: a second click while one is looking used to catch the windows on
         // their way back and fling this one to the corner of the screen.
@@ -639,10 +748,10 @@ sealed class CheckStepWindow : Window
             using (WindowHider.HideFromGrabs())
             {
                 await Task.Delay(250);   // let the windows leave the picture before looking
-                (found, ms) = await Task.Run(() =>
+                (look, ms) = await Task.Run(() =>
                 {
                     var clock = Stopwatch.StartNew();
-                    var result = ScreenCheck.Find(step, template, measure: aim);
+                    var result = ScreenCheck.Look(step, template, measure: aim);
                     return (result, clock.ElapsedMilliseconds);
                 });
             }
@@ -651,15 +760,20 @@ sealed class CheckStepWindow : Window
         {
             testButton.IsEnabled = true;
         }
+        string extra = "";
+        if (look.Score is { } score) extra += " Best match: " + Math.Round(score * 100) + "% alike" + (look.Hit == null && look.Measured == null ? " (needs " + step.MatchPercent + "%)" : "") + ".";
+        if (look.Measured is { } value) extra += " Measured " + value + " px (needs" + step.DescribeMeasure().TrimStart(',') + ").";
+        var found = look.Hit;
         if (found is not { } hit)
-            testResult.Text = "Not found right now (looked for " + ms + " ms).";
+            testResult.Text = (look.Seen != null && look.Measured != null ? "Found, but it doesn't meet the size or position asked for" : "Not found right now") +
+                              " (looked for " + ms + " ms)." + extra;
         else if (aim)
         {
             var click = ScreenCheck.SpotIn(step, hit.Box);
             testResult.Text = "Found: " + hit.Box.Width + "×" + hit.Box.Height + " at (" + hit.Box.X + ", " + hit.Box.Y +
-                              "). It would click at (" + click.X + ", " + click.Y + "). Took " + ms + " ms.";
+                              "). It would click at (" + click.X + ", " + click.Y + "). Took " + ms + " ms." + extra;
         }
-        else testResult.Text = "Found at (" + hit.At.X + ", " + hit.At.Y + ") in " + ms + " ms.";
+        else testResult.Text = "Found at (" + hit.At.X + ", " + hit.At.Y + ") in " + ms + " ms." + extra;
     }
 
     /// <summary>

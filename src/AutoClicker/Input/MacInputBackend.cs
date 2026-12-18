@@ -67,6 +67,25 @@ sealed class MacInputBackend : IInputBackend
         }
     }
 
+    public void SendScroll(int up, int right)
+    {
+        // Line units: one per notch, like a mouse wheel. Wheel 1 is up/down, wheel 2 left/right
+        // (positive is left there, so it's turned around).
+        try
+        {
+            var evt = CGEventCreateScrollWheelEvent2(source, kCGScrollEventUnitLine, 2, up, -right, 0);
+            if (evt == IntPtr.Zero) return;
+            CGEventSetFlags(evt, flags);
+            CGEventSetIntegerValueField(evt, kCGEventSourceUserData, SyntheticMarker);
+            CGEventPost(kCGHIDEventTap, evt);
+            CFRelease(evt);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // Before macOS 13 there's only the variadic form, which can't be called safely from here.
+        }
+    }
+
     public void SendMouseButton(ClickButton button, bool down)
     {
         (uint type, uint macButton) = (button, down) switch
@@ -175,6 +194,8 @@ sealed class MacInputBackend : IInputBackend
     [DllImport(CoreGraphics)] static extern void CGEventSetFlags(IntPtr evt, ulong flags);
     [DllImport(CoreGraphics)] static extern void CGEventSetIntegerValueField(IntPtr evt, uint field, long value);
     [DllImport(CoreGraphics)] static extern void CGEventPost(uint tap, IntPtr evt);
+    [DllImport(CoreGraphics)] static extern IntPtr CGEventCreateScrollWheelEvent2(IntPtr source, uint units, uint wheelCount, int wheel1, int wheel2, int wheel3);
+    const uint kCGScrollEventUnitLine = 1;
     [DllImport(CoreGraphics)] static extern int CGWarpMouseCursorPosition(CGPoint newCursorPosition);
     [DllImport(CoreGraphics)] static extern int CGAssociateMouseAndMouseCursorPosition([MarshalAs(UnmanagedType.I1)] bool connected);
     [DllImport(ApplicationServices)] [return: MarshalAs(UnmanagedType.I1)] static extern bool AXIsProcessTrusted();

@@ -12,7 +12,9 @@ public sealed class Macro
 {
     /// <summary>Bumped when the on-disk shape changes; <see cref="Load"/> rejects a file newer than this.</summary>
     // Version 3 (3.1) added checks that aim clicks, and a separate "and"/"or" for each condition item.
-    const int CurrentVersion = 3;
+    // Version 4 (3.4) added parameters, triggers, scroll lines, While watching, measured checks and
+    // image matching by likeness (MatchPercent) instead of per-pixel tolerance.
+    const int CurrentVersion = 4;
 
     static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -24,6 +26,12 @@ public sealed class Macro
     public int Version { get; set; } = CurrentVersion;
     public string? Name { get; set; }
     public List<MacroStep> Steps { get; set; } = new();
+
+    /// <summary>Values the macro can be given when it runs as a function; see <see cref="MacroParameters"/>.</summary>
+    public List<MacroParameter> Parameters { get; set; } = new();
+
+    /// <summary>Watched in the background while the macro runs; see <see cref="MacroTrigger"/>.</summary>
+    public List<MacroTrigger> Triggers { get; set; } = new();
 
     /// <summary>"Macros" folder next to the settings file; used as the file dialog's starting folder.</summary>
     public static string DefaultFolder => Path.Combine(
@@ -71,6 +79,49 @@ public sealed class Macro
             : "");
     }
 
+    /// <summary>Lines (or one screen check) on the clipboard, as text.</summary>
+    sealed class ClipboardShape
+    {
+        public string Kind { get; set; } = "";
+        /// <summary>For lines: the line number (from 1) the first of them had, so Go to lines among them can follow.</summary>
+        public int First { get; set; }
+        public List<MacroStep> Steps { get; set; } = new();
+    }
+
+    const string LinesKind = "AutoClicker lines", CheckKind = "AutoClicker check";
+
+    public static string LinesToText(IEnumerable<MacroStep> steps, int firstLine) =>
+        JsonSerializer.Serialize(new ClipboardShape { Kind = LinesKind, First = firstLine, Steps = steps.Select(s => s.Clone()).ToList() }, JsonOptions);
+
+    public static string CheckToText(MacroStep check) =>
+        JsonSerializer.Serialize(new ClipboardShape { Kind = CheckKind, Steps = [check.Clone()] }, JsonOptions);
+
+    /// <summary>Lines copied with <see cref="LinesToText"/>; null when <paramref name="text"/> isn't that.</summary>
+    public static List<MacroStep>? LinesFromText(string? text, out int firstLine)
+    {
+        firstLine = 0;
+        var shape = ReadClipboard(text, LinesKind);
+        if (shape == null) return null;
+        MacroUpgrade.Upgrade(shape.Steps);
+        firstLine = shape.First;
+        return shape.Steps;
+    }
+
+    /// <summary>A check copied with <see cref="CheckToText"/>; null when <paramref name="text"/> isn't that.</summary>
+    public static MacroStep? CheckFromText(string? text) =>
+        ReadClipboard(text, CheckKind)?.Steps is [{ Kind: StepKind.Check } check] ? check : null;
+
+    static ClipboardShape? ReadClipboard(string? text, string kind)
+    {
+        if (string.IsNullOrWhiteSpace(text) || !text.Contains(kind, StringComparison.Ordinal)) return null;
+        try
+        {
+            var shape = JsonSerializer.Deserialize<ClipboardShape>(text, JsonOptions);
+            return shape?.Kind == kind && shape.Steps.Count > 0 && !shape.Steps.Contains(null!) ? shape : null;
+        }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>The macro as it would be written to a file.</summary>
     public string ToJson()
     {
@@ -82,6 +133,8 @@ public sealed class Macro
     {
         var clone = new Macro { Version = Version, Name = Name };
         foreach (var step in Steps) clone.Steps.Add(step.Clone());
+        clone.Parameters = Parameters.Select(p => p.Clone()).ToList();
+        clone.Triggers = Triggers.Select(t => t.Clone()).ToList();
         return clone;
     }
 
@@ -96,7 +149,22 @@ public sealed class Macro
                 step.Line = Math.Clamp(map(step.Line), 1, Math.Max(1, steps.Count));
     }
 
-    /// <summary>What stops the macro from running, in words for the user; null when it can run.</summary>
+    /// <summary>What stops the macro, triggers included, from running, in words for the user; null when it can run.</summary>
+    public static string? Problem(List<MacroStep> steps, IReadOnlyList<MacroTrigger>? triggers, IReadOnlyList<MacroParameter>? parameters = null)
+    {
+        if (Problem(steps) is { } trouble) return trouble;
+        if (parameters != null)
+            foreach (var p in parameters)
+                if (!MacroParameters.IsValid(p.Kind, p.Default))
+                    return "Parameter “" + p.Name + "” has no usable value. Open Parameters… and give it one.";
+        if (triggers != null)
+            for (int t = 0; t < triggers.Count; t++)
+                if (triggers[t].Enabled && triggers[t].Problem() is { } bad)
+                    return "Trigger " + (t + 1) + " " + bad;
+        return null;
+    }
+
+    /// <summary>What stops the lines from running, in words for the user; null when they can.</summary>
     public static string? Problem(List<MacroStep> steps)
     {
         var blocks = MacroBlocks.Analyze(steps);

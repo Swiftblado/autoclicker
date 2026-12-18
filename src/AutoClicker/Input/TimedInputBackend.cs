@@ -29,6 +29,8 @@ sealed class TimedInputBackend(IInputBackend inner, Action<double> reportSendMs)
 
     public void SendKey(Key key, bool down) => Time(() => inner.SendKey(key, down));
 
+    public void SendScroll(int up, int right) => Time(() => inner.SendScroll(up, right));
+
     public void SetCursorPosition(PixelPoint point) => Time(() => inner.SetCursorPosition(point));
 
     public PixelPoint GetCursorPosition() => inner.GetCursorPosition();
