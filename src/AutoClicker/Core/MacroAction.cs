@@ -715,16 +715,22 @@ public sealed class MacroAction : IInputAction
                     {
                         // A click where the mouse already is goes wherever the user put it.
                         IDisposable? aside = null;
-                        if (!step.AtCursor || step.FromCheck != null)
+                        bool aimed = !step.AtCursor || step.FromCheck != null;
+                        var spot = from;
+                        if (aimed)
                         {
-                            var spot = human.Spread(from, fromBox);
+                            spot = human.Spread(from, fromBox);
                             human.MoveTo(backend, spot, cancel);
                             human.Settle(cancel);
                             aside = OwnWindows.StepAside(spot);
                         }
+                        int clicks = Math.Max(1, step.ClickCount);
+                        int hold = human.Vary(human.Spread(Math.Max(0, step.HoldMs), step.VaryMs));
                         using (aside)
-                            backend.SendClick(step.Button, Math.Max(1, step.ClickCount),
-                                human.Vary(human.Spread(Math.Max(0, step.HoldMs), step.VaryMs)));
+                        {
+                            if (aimed) AimedClick.Send(backend, spot, step.Button, clicks, hold);
+                            else backend.SendClick(step.Button, clicks, hold);
+                        }
                         break;
                     }
 

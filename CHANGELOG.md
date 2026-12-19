@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.5.1 (December 19, 2026)
+
+- Fixed: some buttons in games ignored the app's clicks even when the click landed right on them, such as Roblox's "Go To Portal" button. The button lit up and pressed down but never went off, however long the click was held. These games need the mouse to move a little while the button is down, which a hand always does (the lightest tap by hand fails there too). A click on a set spot now nudges the mouse a pixel and back while the button is down, and holds at least 100 ms. Clicks where the mouse already is are unchanged, so fast clicking at the cursor keeps its full speed.
+
 ## v3.5.0 (December 19, 2026)
 
 - New: **Move mouse** lines. **By an amount** moves the mouse so many steps right and down (negative is left and up) as real mouse movement, all at once or spread over a time you set. First-person game cameras, such as Roblox's, ignore the cursor being put somewhere and turn only for movement like this, so a macro can now turn a game camera by an exact amount. **To a spot** puts the cursor on a spot, as before.
