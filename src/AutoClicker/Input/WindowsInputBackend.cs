@@ -112,6 +112,18 @@ sealed class WindowsInputBackend : IInputBackend
         SetCursorPos(point.X, point.Y);
     }
 
+    /// <summary>
+    /// Relative motion: Windows hands it to raw-input readers (games) as is; the cursor itself
+    /// moves by it with the user's pointer speed applied.
+    /// </summary>
+    public void SendMouseMove(int right, int down)
+    {
+        var move = MouseInput(MOUSEEVENTF_MOVE | MOUSEEVENTF_MOVE_NOCOALESCE);
+        move.U.mi.dx = right;
+        move.U.mi.dy = down;
+        SendInput(1, [move], Marshal.SizeOf<INPUT>());
+    }
+
     public void Dispose() { }
 
     static bool IsExtended(Key key) => key is Key.Insert or Key.Delete or Key.Home or Key.End

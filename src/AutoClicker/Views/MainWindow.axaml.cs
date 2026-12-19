@@ -50,8 +50,8 @@ public partial class MainWindow : Window
     static readonly TimeSpan ModifierReleaseTime = TimeSpan.FromMilliseconds(300);
     const int RecordCountdownSeconds = 2;
     // Positions in the step type box.
-    const int TypeClick = 0, TypeDrag = 1, TypeKey = 2, TypeWait = 3, TypeScroll = 4, TypeIf = 5, TypeElseIf = 6, TypeElse = 7,
-        TypeWhile = 8, TypeFor = 9, TypeGoTo = 10, TypeStop = 11, TypeFunction = 12;
+    const int TypeClick = 0, TypeDrag = 1, TypeKey = 2, TypeWait = 3, TypeScroll = 4, TypeMove = 5, TypeIf = 6, TypeElseIf = 7,
+        TypeElse = 8, TypeWhile = 9, TypeFor = 10, TypeGoTo = 11, TypeStop = 12, TypeFunction = 13;
     const string CurrentMacroFile = "current-macro.json";
 
     /// <summary>How long the Windows tray icon lingers after the "back to full speed" notification.</summary>
@@ -184,6 +184,10 @@ public partial class MainWindow : Window
         StepScrollX.ValueChanged += (_, _) => EditorChanged();
         StepScrollY.ValueChanged += (_, _) => EditorChanged();
         StepScrollPick.Click += (_, _) => StartPick(StepScrollX, StepScrollY, StepScrollPick);
+        StepMoveModeBox.SelectionChanged += (_, _) => { EditorChanged(); UpdateControls(); };
+        foreach (var number in new[] { StepMoveRight, StepMoveDown, StepMoveMs, StepMoveX, StepMoveY })
+            number.ValueChanged += (_, _) => EditorChanged();
+        StepMovePick.Click += (_, _) => StartPick(StepMoveX, StepMoveY, StepMovePick);
         StepDuplicateButton.Click += (_, _) => DuplicateLines();
         StepCopyButton.Click += async (_, _) => await CopyLinesAsync();
         StepPasteButton.Click += async (_, _) => await PasteLinesAsync();
@@ -358,7 +362,8 @@ public partial class MainWindow : Window
         ToolTip.SetTip(StepRedoButton, redoStack.Count > 0 ? "Redo " + redoStack[^1].What + " (Ctrl+Y)." : "Does again what Undo took back (Ctrl+Y).");
         MacroSaveButton.IsEnabled = canEditMacro && macro.Steps.Count > 0;
         StepClickPanel.IsEnabled = StepDragPanel.IsEnabled = StepKeyPanel.IsEnabled =
-            StepWaitPanel.IsEnabled = StepForPanel.IsEnabled = StepGoToPanel.IsEnabled = StepFunctionPanel.IsEnabled = StepScrollPanel.IsEnabled = canEditMacro;
+            StepWaitPanel.IsEnabled = StepForPanel.IsEnabled = StepGoToPanel.IsEnabled = StepFunctionPanel.IsEnabled = StepScrollPanel.IsEnabled =
+            StepMovePanel.IsEnabled = canEditMacro;
         bool librarySelected = LibraryList.SelectedIndex >= 0 && LibraryList.SelectedIndex < libraryRows.Count;
         LibraryCard.IsEnabled = canEditMacro;
         LibraryEmpty.IsVisible = libraryRows.Count == 0;
@@ -378,6 +383,9 @@ public partial class MainWindow : Window
         StepFunctionPanel.IsVisible = type == TypeFunction;
         StepScrollPanel.IsVisible = type == TypeScroll;
         StepScrollSpotRow.IsVisible = StepScrollAimBox.SelectedIndex == 0;
+        StepMovePanel.IsVisible = type == TypeMove;
+        StepMoveByRow.IsVisible = StepMoveModeBox.SelectedIndex == 0;
+        StepMoveSpotRow.IsVisible = StepMoveModeBox.SelectedIndex == 1;
         StepFunctionName.Text = stepFunction ?? "No function chosen yet.";
         bool clickAims = StepClickAimBox.SelectedIndex == 1, clickAtMouse = StepClickAimBox.SelectedIndex == 2;
         bool fromAims = StepDragFromAimBox.SelectedIndex == 1, toAims = StepDragToAimBox.SelectedIndex == 1;
@@ -895,6 +903,8 @@ public partial class MainWindow : Window
         TypeFor => null,
         TypeGoTo => null,
         TypeStop => "Ends the whole run, like pressing Stop.",
+        TypeMove => "By an amount moves the mouse the way a real one does: first-person game cameras turn with it, and ignore " +
+                    "the cursor being put on a spot. Try small amounts first; how far a count turns is the game's sensitivity.",
         TypeFunction => "Runs all the lines of a saved macro here, then carries on with the next line. Change that macro and " +
                         "save it, and every macro using it runs the new version. A Stop inside it ends the whole run.",
         _ => null
@@ -1048,6 +1058,11 @@ public partial class MainWindow : Window
                 return MacroStep.MakeScroll((ScrollDirection)Math.Clamp(StepScrollDirection.SelectedIndex, 0, 3), (int)Dec(StepScrollNotches),
                     new PixelPoint((int)Dec(StepScrollX), (int)Dec(StepScrollY)), atCursor: StepScrollAimBox.SelectedIndex == 1);
 
+            case TypeMove:
+                return StepMoveModeBox.SelectedIndex == 1
+                    ? MacroStep.MakeMove(new PixelPoint((int)Dec(StepMoveX), (int)Dec(StepMoveY)))
+                    : MacroStep.MakeMoveBy((int)Dec(StepMoveRight), (int)Dec(StepMoveDown), (int)Dec(StepMoveMs));
+
             case TypeElse:
                 return MacroStep.Make(StepKind.Else);
 
@@ -1156,7 +1171,7 @@ public partial class MainWindow : Window
     bool selectingFromCode;
 
     /// <summary>The plain kinds of line a line being edited can be switched between in the type box.</summary>
-    static bool IsPlainType(int type) => type is TypeClick or TypeDrag or TypeKey or TypeWait or TypeScroll or TypeGoTo or TypeStop or TypeFunction;
+    static bool IsPlainType(int type) => type is TypeClick or TypeDrag or TypeKey or TypeWait or TypeScroll or TypeMove or TypeGoTo or TypeStop or TypeFunction;
 
     /// <summary>
     /// Double-clicking an If, Else if or While opens its condition. Any other line turns green and
@@ -1175,7 +1190,7 @@ public partial class MainWindow : Window
             if (changed != null) ReplaceStep(selected, changed);
             return;
         }
-        if (step.Kind is not (StepKind.Click or StepKind.Drag or StepKind.Key or StepKind.Wait or StepKind.Scroll or StepKind.For
+        if (step.Kind is not (StepKind.Click or StepKind.Drag or StepKind.Key or StepKind.Wait or StepKind.Scroll or StepKind.Move or StepKind.For
             or StepKind.GoTo or StepKind.Stop or StepKind.Function)) return;   // Else and End lines have nothing to change
 
         EndEditing();
@@ -1262,6 +1277,21 @@ public partial class MainWindow : Window
                     SetValue(StepScrollX, step.FromX);
                     SetValue(StepScrollY, step.FromY);
                     StepScrollAimBox.SelectedIndex = step.AtCursor ? 1 : 0;
+                    break;
+                case StepKind.Move:
+                    StepTypeBox.SelectedIndex = TypeMove;
+                    if (step.MoveBy)
+                    {
+                        SetValue(StepMoveRight, step.ToX);
+                        SetValue(StepMoveDown, step.ToY);
+                        SetValue(StepMoveMs, step.DurationMs);
+                    }
+                    else
+                    {
+                        SetValue(StepMoveX, step.ToX);
+                        SetValue(StepMoveY, step.ToY);
+                    }
+                    StepMoveModeBox.SelectedIndex = step.MoveBy ? 0 : 1;
                     break;
             }
         }

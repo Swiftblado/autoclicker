@@ -487,6 +487,8 @@ public sealed class MacroAction : IInputAction
     /// </summary>
     int TakeBranch(int index, CancellationToken cancel)
     {
+        // The If and its Else ifs all look at the same moment, with one grab of each area.
+        using var once = ScreenCapture.Share();
         int part = index;
         while (true)
         {
@@ -513,8 +515,12 @@ public sealed class MacroAction : IInputAction
     bool Holds(MacroStep step, CancellationToken cancel, int line) =>
         step.Condition != null && Holds(step.Condition, cancel, labelPrefix + "line " + (line + 1));
 
-    bool Holds(Condition condition, CancellationToken cancel, string label) =>
-        condition.Evaluate(check => !cancel.IsCancellationRequested && See(check, label, measure: false) != null);
+    bool Holds(Condition condition, CancellationToken cancel, string label)
+    {
+        // One grab of each area for the whole condition: its checks see the same moment.
+        using var once = ScreenCapture.Share();
+        return condition.Evaluate(check => !cancel.IsCancellationRequested && See(check, label, measure: false) != null);
+    }
 
     /// <summary>One look for a check, reported to the live view.</summary>
     Found? See(MacroStep check, string label, bool measure)
@@ -697,6 +703,10 @@ public sealed class MacroAction : IInputAction
             {
                 switch (step.Kind)
                 {
+                    case StepKind.Move when step.MoveBy:
+                        RunMoveBy(step.ToX, step.ToY, step.DurationMs, cancel);
+                        break;
+
                     case StepKind.Move:
                         human.MoveTo(backend, to, cancel);
                         break;
@@ -749,6 +759,31 @@ public sealed class MacroAction : IInputAction
         finally
         {
             ActiveMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+    }
+
+    /// <summary>
+    /// Relative mouse motion, as a real mouse sends it: at once, or spread over
+    /// <paramref name="durationMs"/> in small pieces (about one every 8 ms) that add up exactly.
+    /// </summary>
+    void RunMoveBy(int right, int down, int durationMs, CancellationToken cancel)
+    {
+        if (right == 0 && down == 0) return;
+        int pieces = durationMs <= 0 ? 1 : Math.Clamp(durationMs / 8, 1, Math.Max(Math.Abs(right), Math.Abs(down)));
+        int sentX = 0, sentY = 0;
+        long start = Stopwatch.GetTimestamp();
+        for (int i = 1; i <= pieces; i++)
+        {
+            if (i > 1)
+            {
+                // keep to the clock, not to the sleeps, so the whole move takes the time asked
+                double due = (double)durationMs * (i - 1) / pieces - Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                if (due > 0) Wait.For((int)Math.Ceiling(due), cancel);
+                if (cancel.IsCancellationRequested) return;
+            }
+            int x = (int)Math.Round((double)right * i / pieces) - sentX, y = (int)Math.Round((double)down * i / pieces) - sentY;
+            if (x != 0 || y != 0) backend.SendMouseMove(x, y);
+            sentX += x; sentY += y;
         }
     }
 

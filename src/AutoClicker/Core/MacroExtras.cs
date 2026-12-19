@@ -148,7 +148,7 @@ public static class MacroParameters
         new("ToX", "to X", ParameterKind.Number, s => s.Kind is StepKind.Drag or StepKind.Move, s => N(s.ToX), (s, v) => s.ToX = v),
         new("ToY", "to Y", ParameterKind.Number, s => s.Kind is StepKind.Drag or StepKind.Move, s => N(s.ToY), (s, v) => s.ToY = v),
         new("HoldMs", "hold (ms)", ParameterKind.Number, s => s.Kind == StepKind.Click, s => N(s.HoldMs), (s, v) => s.HoldMs = Math.Max(0, v)),
-        new("DurationMs", "time (ms)", ParameterKind.Number, s => s.Kind is StepKind.Key or StepKind.Wait or StepKind.Drag || (s.Kind == StepKind.For && s.ForSeconds),
+        new("DurationMs", "time (ms)", ParameterKind.Number, s => s.Kind is StepKind.Key or StepKind.Wait or StepKind.Drag || (s.Kind == StepKind.For && s.ForSeconds) || (s.Kind == StepKind.Move && s.MoveBy),
             s => N(s.DurationMs), (s, v) => s.DurationMs = Math.Max(0, v)),
         new("VaryMs", "± (ms)", ParameterKind.Number, s => s.Kind is StepKind.Click or StepKind.Key or StepKind.Wait or StepKind.Drag,
             s => N(s.VaryMs), (s, v) => s.VaryMs = Math.Max(0, v)),

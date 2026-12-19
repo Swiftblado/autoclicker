@@ -21,6 +21,7 @@ sealed class MacInputBackend : IInputBackend
     const uint kCGHIDEventTap = 0;
     const int kCGEventSourceStateHIDSystemState = 1;
     const uint kCGMouseEventClickState = 1;
+    const uint kCGMouseEventDeltaX = 4, kCGMouseEventDeltaY = 5;
     const uint kCGEventSourceUserData = 42;
 
     /// <summary>Stamped on every event we post so the recorder can tell ours from the user's.</summary>
@@ -133,6 +134,31 @@ sealed class MacInputBackend : IInputBackend
     {
         var point = CurrentLocation();
         return new PixelPoint((int)Math.Round(point.X), (int)Math.Round(point.Y));
+    }
+
+    /// <summary>
+    /// A mouse-moved (or, with a button down, dragged) event carrying the motion in its delta
+    /// fields, which is what games read; the cursor goes along by the same amount.
+    /// </summary>
+    public void SendMouseMove(int right, int down)
+    {
+        var at = CurrentLocation();
+        var target = new CGPoint { X = at.X + right, Y = at.Y + down };
+        (uint type, uint macButton) = heldButton switch
+        {
+            ClickButton.Right => (kCGEventRightMouseDragged, 1u),
+            ClickButton.Middle => (kCGEventOtherMouseDragged, 2u),
+            ClickButton.Left => (kCGEventLeftMouseDragged, 0u),
+            _ => (kCGEventMouseMoved, 0u)
+        };
+        var evt = CGEventCreateMouseEvent(source, type, target, macButton);
+        if (evt == IntPtr.Zero) return;
+        CGEventSetIntegerValueField(evt, kCGMouseEventDeltaX, right);
+        CGEventSetIntegerValueField(evt, kCGMouseEventDeltaY, down);
+        CGEventSetFlags(evt, flags);
+        CGEventSetIntegerValueField(evt, kCGEventSourceUserData, SyntheticMarker);
+        CGEventPost(kCGHIDEventTap, evt);
+        CFRelease(evt);
     }
 
     public void SetCursorPosition(PixelPoint point)

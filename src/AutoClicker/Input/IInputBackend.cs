@@ -38,6 +38,13 @@ public interface IInputBackend : IDisposable
 
     PixelPoint GetCursorPosition();
     void SetCursorPosition(PixelPoint point);
+
+    /// <summary>
+    /// Moves the mouse by an amount (right and down positive) as relative motion, the way a real
+    /// mouse reports it. Games that read raw mouse motion, such as first-person cameras, follow
+    /// this and ignore the cursor being put on a spot.
+    /// </summary>
+    void SendMouseMove(int right, int down);
 }
 
 public static class InputBackend
@@ -61,5 +68,6 @@ sealed class UnsupportedInputBackend : IInputBackend
     public void SendScroll(int up, int right) { }
     public PixelPoint GetCursorPosition() => default;
     public void SetCursorPosition(PixelPoint point) { }
+    public void SendMouseMove(int right, int down) { }
     public void Dispose() { }
 }

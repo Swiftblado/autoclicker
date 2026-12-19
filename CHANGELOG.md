@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.5.0 (December 19, 2026)
+
+- New: **Move mouse** lines. **By an amount** moves the mouse so many steps right and down (negative is left and up) as real mouse movement, all at once or spread over a time you set. First-person game cameras, such as Roblox's, ignore the cursor being put somewhere and turn only for movement like this, so a macro can now turn a game camera by an exact amount. **To a spot** puts the cursor on a spot, as before.
+- Faster screen checks: all the checks in one condition, and an If with its Else ifs, now look at the screen once between them instead of once each, and a color's biggest patch is worked out once per look however many checks measure it. Conditions with several checks in a While loop react noticeably sooner.
+
 ## v3.4.0 (December 18, 2026)
 
 - New: **While loops can watch while they run.** Each While has three toggles. **Stop when found** stops the loop the moment its condition stops being true, letting go of a held key or drag and stopping a function running inside. **Finish loop when found** (the default) finishes the round in progress and ends the loop. **Only check after every round** works as loops did before. Existing loops switch to Finish loop when found, and their rounds keep their old pace.

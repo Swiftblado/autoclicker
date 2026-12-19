@@ -128,6 +128,13 @@ sealed class LinuxInputBackend : IInputBackend
         X11.XFlush(display);
     }
 
+    public void SendMouseMove(int right, int down)
+    {
+        if (!IsAvailable) return;
+        XTest.XTestFakeRelativeMotionEvent(display, right, down, 0);
+        X11.XFlush(display);
+    }
+
     public void Dispose()
     {
         if (display != IntPtr.Zero) X11.XCloseDisplay(display);
@@ -167,6 +174,7 @@ sealed class LinuxInputBackend : IInputBackend
             out int eventBase, out int errorBase, out int majorVersion, out int minorVersion);
         [DllImport(Lib)] public static extern int XTestFakeButtonEvent(IntPtr display, uint button,
             [MarshalAs(UnmanagedType.I1)] bool isPress, ulong delay);
+        [DllImport(Lib)] public static extern int XTestFakeRelativeMotionEvent(IntPtr display, int x, int y, ulong delay);
         [DllImport(Lib)] public static extern int XTestFakeKeyEvent(IntPtr display, byte keycode,
             [MarshalAs(UnmanagedType.I1)] bool isPress, ulong delay);
     }

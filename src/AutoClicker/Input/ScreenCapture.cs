@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Avalonia;
@@ -55,9 +56,69 @@ public static class ScreenCapture
 
             var clipped = area.Intersect(capture.Bounds);
             if (clipped.Width <= 0 || clipped.Height <= 0) return null;
-            try { return capture.Grab(clipped); }
+            if (shared != null)
+            {
+                foreach (var taken in shared)
+                {
+                    if (taken.Area == clipped) return taken;
+                    if (taken.Scale == 1 && taken.Area.Contains(clipped)) return Cut(taken, clipped);
+                }
+            }
+            ScreenImage? image;
+            try { image = capture.Grab(clipped); }
             catch (Exception) { return null; }
+            if (image != null) shared?.Add(image);
+            return image;
         }
+    }
+
+    /// <summary>Pictures this thread took inside a <see cref="Share"/>; null outside one.</summary>
+    [ThreadStatic] static List<ScreenImage>? shared;
+
+    /// <summary>
+    /// Inside a <see cref="Share"/>: results worked out from its pictures, kept so a second check
+    /// of the same picture for the same thing doesn't redo the work. Null outside one.
+    /// </summary>
+    [ThreadStatic] static Dictionary<object, object?>? memo;
+    internal static Dictionary<object, object?>? Memo => memo;
+
+    /// <summary>
+    /// Until the result is disposed, grabs on this thread reuse a picture already taken of the
+    /// same area or a bigger one, so the checks of one condition all see the same moment and the
+    /// screen is grabbed once (a grab waits for the next frame, about 17 ms on a 60 Hz screen).
+    /// Nested calls share the outer one's pictures.
+    /// </summary>
+    public static IDisposable Share()
+    {
+        if (shared != null) return Nothing.Instance;
+        shared = [];
+        memo = [];
+        return new Sharing();
+    }
+
+    sealed class Sharing : IDisposable
+    {
+        public void Dispose()
+        {
+            shared = null;
+            memo = null;
+        }
+    }
+
+    sealed class Nothing : IDisposable
+    {
+        public static readonly Nothing Instance = new();
+        public void Dispose() { }
+    }
+
+    /// <summary>The part of <paramref name="image"/> that <paramref name="area"/> covers (inside it).</summary>
+    static ScreenImage Cut(ScreenImage image, PixelRect area)
+    {
+        var bytes = new byte[area.Width * area.Height * 4];
+        int dx = area.X - image.Area.X, dy = area.Y - image.Area.Y;
+        for (int row = 0; row < area.Height; row++)
+            Buffer.BlockCopy(image.Bgra, ((dy + row) * image.Width + dx) * 4, bytes, row * area.Width * 4, area.Width * 4);
+        return new ScreenImage(area, area.Width, area.Height, bytes);
     }
 
     /// <summary>Everything on screen (every monitor on Windows and Linux, the main one on macOS).</summary>

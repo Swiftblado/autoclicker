@@ -247,6 +247,7 @@
                         <ComboBoxItem>Key</ComboBoxItem>
                         <ComboBoxItem>Wait</ComboBoxItem>
                         <ComboBoxItem>Scroll</ComboBoxItem>
+                        <ComboBoxItem>Move mouse</ComboBoxItem>
                         <ComboBoxItem>If</ComboBoxItem>
                         <ComboBoxItem>Else if</ComboBoxItem>
                         <ComboBoxItem>Else</ComboBoxItem>
@@ -431,6 +432,39 @@
                         <NumericUpDown x:Name="StepScrollY" Width="76" Minimum="-32000" Maximum="32000" Value="0" FormatString="0"
                                        ToolTip.Tip="Down the screen, in pixels from the top." />
                         <Button x:Name="StepScrollPick" Content="Pick" Width="58"
+                                ToolTip.Tip="Hides the windows; the spot under the mouse is taken when the countdown by the mouse ends." />
+                      </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel x:Name="StepMovePanel" Spacing="6" IsVisible="False">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="Move the mouse" Classes="unit" Margin="0,0,2,0" />
+                        <ComboBox x:Name="StepMoveModeBox" Width="150" SelectedIndex="0"
+                                  ToolTip.Tip="By an amount: moves like a real mouse does, which is what turns the camera in first-person games (Roblox and the like). To a spot: puts the cursor on a point of the screen.">
+                          <ComboBoxItem>By an amount</ComboBoxItem>
+                          <ComboBoxItem>To a spot</ComboBoxItem>
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel x:Name="StepMoveByRow" Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="Across" Classes="unit" Margin="0,0,2,0" />
+                        <NumericUpDown x:Name="StepMoveRight" Width="90" Minimum="-100000" Maximum="100000" Value="100" Increment="10" FormatString="0"
+                                       ToolTip.Tip="How far right, in mouse counts (negative: left). In a game this turns the camera; how far one count turns it is the game's mouse sensitivity." />
+                        <TextBlock Text="Down" Classes="unit" Margin="4,0,2,0" />
+                        <NumericUpDown x:Name="StepMoveDown" Width="90" Minimum="-100000" Maximum="100000" Value="0" Increment="10" FormatString="0"
+                                       ToolTip.Tip="How far down, in mouse counts (negative: up). In a game this tilts the camera." />
+                        <TextBlock Text="over" Classes="unit" Margin="4,0,2,0" />
+                        <NumericUpDown x:Name="StepMoveMs" Width="80" Minimum="0" Maximum="600000" Value="0" Increment="50" FormatString="0"
+                                       ToolTip.Tip="0 moves it all at once. More spreads the movement evenly over this many ms, for a smooth turn." />
+                        <TextBlock Text="ms" Classes="unit" />
+                      </StackPanel>
+                      <StackPanel x:Name="StepMoveSpotRow" Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="X" Classes="unit" Margin="0,0,2,0" />
+                        <NumericUpDown x:Name="StepMoveX" Width="76" Minimum="-32000" Maximum="32000" Value="0" FormatString="0"
+                                       ToolTip.Tip="Across the screen, in pixels from the left." />
+                        <TextBlock Text="Y" Classes="unit" Margin="4,0,2,0" />
+                        <NumericUpDown x:Name="StepMoveY" Width="76" Minimum="-32000" Maximum="32000" Value="0" FormatString="0"
+                                       ToolTip.Tip="Down the screen, in pixels from the top." />
+                        <Button x:Name="StepMovePick" Content="Pick" Width="58"
                                 ToolTip.Tip="Hides the windows; the spot under the mouse is taken when the countdown by the mouse ends." />
                       </StackPanel>
                     </StackPanel>

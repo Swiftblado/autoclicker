@@ -99,7 +99,18 @@ public static class ScreenCheck
                 if (image == null) return none;
                 int patch = step.Where == CheckArea.Point ? 1 : Math.Clamp(step.PatchSize, 1, MacroStep.MaxPatchSize);
                 if (step.HasMeasure)
-                    return Measured(step, area, Biggest(image, r, g, b, tolerance, patch));
+                {
+                    // Checks sharing a grab often ask about the same color (where it is, how big): find it once.
+                    var key = (image, r, g, b, tolerance, patch);
+                    Found? biggest;
+                    if (ScreenCapture.Memo is { } memo && memo.TryGetValue(key, out var kept)) biggest = (Found?)kept;
+                    else
+                    {
+                        biggest = Biggest(image, r, g, b, tolerance, patch);
+                        ScreenCapture.Memo?.Add(key, biggest);
+                    }
+                    return Measured(step, area, biggest);
+                }
                 var hit = FindColor(image, r, g, b, tolerance, measure, patch);
                 return none with { Hit = hit, Seen = hit };
             }
@@ -162,12 +173,23 @@ public static class ScreenCheck
     /// <paramref name="patch"/>-wide square of it, joined up where they touch, and the largest
     /// such group by pixel count. Found at its middle; its box is around the whole group.
     /// </summary>
+    [ThreadStatic] static bool[]? coveredBuffer, seenBuffer;
+    [ThreadStatic] static int[]? sideBuffer, markBuffer;
+
+    /// <summary>This thread's array, grown to at least <paramref name="size"/>; its contents are left over from before.</summary>
+    static T[] Buffer<T>(ref T[]? kept, int size)
+    {
+        if (kept == null || kept.Length < size) kept = new T[size];
+        return kept;
+    }
+
     static Found? Biggest(ScreenImage image, byte r, byte g, byte b, int tolerance, int patch)
     {
         int width = image.Width, height = image.Height;
         var bgra = image.Bgra;
         int n = width * height;
-        var covered = new bool[n];
+        // Working space is kept per thread: a big grab would otherwise mean megabytes of fresh arrays per look.
+        var covered = Buffer(ref coveredBuffer, n);
         if (patch <= 1)
         {
             for (int i = 0; i < n; i++) covered[i] = ColorMatch.Near(bgra, i * 4, r, g, b, tolerance);
@@ -175,14 +197,15 @@ public static class ScreenCheck
         else
         {
             // side[i]: the widest solid square of the color with its bottom-right corner at i.
-            var side = new int[n];
+            var side = Buffer(ref sideBuffer, n);
             // mark: +1/-1 at the corners of every square that's wide enough; summed up, > 0 means covered.
-            var mark = new int[(width + 1) * (height + 1)];
+            var mark = Buffer(ref markBuffer, (width + 1) * (height + 1));
+            Array.Clear(mark, 0, (width + 1) * (height + 1));
             for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)
             {
                 int i = y * width + x;
-                if (!ColorMatch.Near(bgra, i * 4, r, g, b, tolerance)) continue;
+                if (!ColorMatch.Near(bgra, i * 4, r, g, b, tolerance)) { side[i] = 0; continue; }
                 int s = x == 0 || y == 0 ? 1 : 1 + Math.Min(side[i - 1], Math.Min(side[i - width], side[i - width - 1]));
                 side[i] = s;
                 if (s < patch) continue;
@@ -205,7 +228,8 @@ public static class ScreenCheck
         }
 
         // Join touching covered pixels; keep the biggest group.
-        var seen = new bool[n];
+        var seen = Buffer(ref seenBuffer, n);
+        Array.Clear(seen, 0, n);
         var pending = new Stack<int>();
         int bestCount = 0, bestLeft = 0, bestTop = 0, bestRight = 0, bestBottom = 0;
         for (int start = 0; start < n; start++)

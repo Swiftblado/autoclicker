@@ -33,6 +33,8 @@ sealed class TimedInputBackend(IInputBackend inner, Action<double> reportSendMs)
 
     public void SetCursorPosition(PixelPoint point) => Time(() => inner.SetCursorPosition(point));
 
+    public void SendMouseMove(int right, int down) => Time(() => inner.SendMouseMove(right, down));
+
     public PixelPoint GetCursorPosition() => inner.GetCursorPosition();
 
     /// <summary>The wrapped backend belongs to the window, which disposes it.</summary>

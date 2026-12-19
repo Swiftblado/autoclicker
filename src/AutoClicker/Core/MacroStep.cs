@@ -138,6 +138,13 @@ public sealed class MacroStep
     public int ToX { get; set; }
     public int ToY { get; set; }
 
+    /// <summary>
+    /// Move only: <see cref="ToX"/>/<see cref="ToY"/> are how far to move the mouse (right and
+    /// down; negative is left and up), sent as real relative mouse motion instead of a jump to a
+    /// spot. First-person game cameras follow only this. <see cref="DurationMs"/> spreads it out.
+    /// </summary>
+    public bool MoveBy { get; set; }
+
     // Key
     public Key Key { get; set; } = Key.None;
     public Modifiers Modifiers { get; set; } = Modifiers.None;
@@ -296,6 +303,10 @@ public sealed class MacroStep
     public static MacroStep MakeMove(PixelPoint to) =>
         new() { Kind = StepKind.Move, ToX = to.X, ToY = to.Y };
 
+    /// <summary>Moves the mouse by an amount, like a real mouse: right/down positive. Spread over <paramref name="durationMs"/> (0: at once).</summary>
+    public static MacroStep MakeMoveBy(int right, int down, int durationMs = 0) =>
+        new() { Kind = StepKind.Move, MoveBy = true, ToX = right, ToY = down, DurationMs = durationMs };
+
     public static MacroStep MakeKey(Key key, Modifiers modifiers, int holdMs) =>
         new() { Kind = StepKind.Key, Key = key, Modifiers = modifiers, DurationMs = holdMs };
 
@@ -347,7 +358,9 @@ public sealed class MacroStep
                        " to " + (ToCheck != null ? ToCheck.DescribeAim() : Point(To)) + " over " + Time(DurationMs) + PlusMinus();
 
             case StepKind.Move:
-                return "Move cursor to " + Point(To);
+                if (!MoveBy) return "Move cursor to " + Point(To);
+                return "Move mouse by " + Signed(ToX) + " across, " + Signed(ToY) + " down" +
+                       (DurationMs > 0 ? " over " + Time(DurationMs) : "");
 
             case StepKind.Key:
                 string keys = Modifiers == Modifiers.None ? "" : DescribeModifiers() + " + ";

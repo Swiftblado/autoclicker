@@ -20,7 +20,7 @@ Nothing to install — each download is the whole app.
 - Mouse: left, right or middle button, single or double click, at the cursor or a fixed spot, held for a typed time (0–1000 ms)
 - Drags: hold a button and glide between two points over a set time
 - Keyboard: any key, with Ctrl/Shift/Alt/Cmd, and a set hold time; Shift, Ctrl, Alt and Win work alone too
-- Macros: record what you do and replay it, or build one by hand from clicks, drags, keys, mouse-wheel scrolls and waits, with If / Else if / Else, While and For blocks, Go to line, Stop, and Functions that run one saved macro inside another (with parameters you fill in per use)
+- Macros: record what you do and replay it, or build one by hand from clicks, drags, keys, mouse-wheel scrolls, mouse moves (to a spot, or by an amount to turn a first-person game camera) and waits, with If / Else if / Else, While and For blocks, Go to line, Stop, and Functions that run one saved macro inside another (with parameters you fill in per use)
 - While loops that watch the screen while they run: stop on the spot, finish the round, or check only after each round
 - Triggers: saved macros that run in the background when something shows up on screen, or every so often
 - Conditions for If and While: screen checks for a color (hex code, color wheel or dropper), a pattern of several colors, or an image found by likeness ("match at least 90%"; a color can require a solid patch, so stray pixels don't count), optionally also by size or position, each with its own and / or switch and not, plus groups for brackets
