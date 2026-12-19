@@ -28,65 +28,14 @@ public sealed class MouseClickAction(
         lock (InputGate.Lock)
         {
             IDisposable? aside = null;
-            var spot = position;
             if (useFixedPosition)
             {
-                spot = human.Spread(position);
+                var spot = human.Spread(position);
                 human.MoveTo(backend, spot, cancel);
                 human.Settle(cancel);
                 aside = OwnWindows.StepAside(spot);
             }
-            using (aside)
-            {
-                if (useFixedPosition) AimedClick.Send(backend, spot, button, clickCount, human.Vary(holdMs));
-                else backend.SendClick(button, clickCount, human.Vary(holdMs));
-            }
-        }
-    }
-}
-
-/// <summary>
-/// A click on a spot the cursor was just moved to. Some games ignore a press and release with
-/// no mouse motion in between. In Roblox, a "Go To Portal" button lit up and darkened under
-/// such a click, held 20 ms or 500 ms, but never went off, just as the lightest tap by hand
-/// fails there. A hand always moves the mouse a hair while pressing, so this nudges the cursor
-/// a pixel and back about once a frame while the button is down, and holds long enough for the
-/// game to see a nudge (<see cref="MinHoldMs"/>). Clicks where the mouse already is skip this,
-/// so rapid clicking at the cursor keeps its full speed.
-/// </summary>
-public static class AimedClick
-{
-    /// <summary>Press, a frame for the game to take it, a nudge, a frame to see it, release: three frames even at 30 fps.</summary>
-    public const int MinHoldMs = 100;
-
-    const int NudgeEveryMs = 15;
-
-    public static void Send(IInputBackend backend, PixelPoint spot, ClickButton button, int clickCount, int holdMs)
-    {
-        int hold = Math.Max(MinHoldMs, holdMs);
-        var aside = new PixelPoint(spot.X + 1, spot.Y);
-        for (int i = 0; i < Math.Max(1, clickCount); i++)
-        {
-            backend.SendMouseButton(button, true);
-            try
-            {
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                bool away = false;
-                while (true)
-                {
-                    int left = hold - (int)clock.ElapsedMilliseconds;
-                    if (left <= 0) break;
-                    Thread.Sleep(Math.Min(NudgeEveryMs, left));
-                    away = !away;
-                    backend.SetCursorPosition(away ? aside : spot);
-                }
-                if (away) backend.SetCursorPosition(spot);
-            }
-            finally
-            {
-                // Always let go, or the button stays stuck down.
-                backend.SendMouseButton(button, false);
-            }
+            using (aside) backend.SendClick(button, clickCount, human.Vary(holdMs));
         }
     }
 }
