@@ -92,10 +92,12 @@ sealed class WindowsInputBackend : IInputBackend
         GetCursorPos(out var p) ? new PixelPoint(p.X, p.Y) : default;
 
     /// <summary>
-    /// Moves the cursor as real mouse movement: games (Roblox among them) follow the mouse
-    /// through raw input, which SetCursorPos never produces, so after a bare SetCursorPos they
-    /// still think the mouse is where it was and a click there does nothing. SetCursorPos after
-    /// it is only a safety net that puts the cursor on the exact pixel either way.
+    /// Puts the cursor on <paramref name="point"/> so that games see it there too. Some games
+    /// (Roblox among them) ignore a cursor that jumps, whether by SetCursorPos or by absolute
+    /// mouse input: they update where they think the mouse is only when it moves relatively, as
+    /// a real mouse does, and then read where the cursor really is. Without that, a button under
+    /// the cursor never counts as hovered and ignores the click, however long the cursor rests
+    /// on it. So after the jump the cursor goes one step aside and back as relative movement.
     /// </summary>
     public void SetCursorPosition(PixelPoint point)
     {
@@ -109,6 +111,13 @@ sealed class WindowsInputBackend : IInputBackend
             move.U.mi.dy = (int)(((long)(point.Y - top) * 65536 + height - 1) / height);
             SendInput(1, [move], Marshal.SizeOf<INPUT>());
         }
+        SetCursorPos(point.X, point.Y);
+
+        // Step away from the screen's right edge, so the step out isn't stopped there.
+        int step = point.X + 1 < left + Math.Max(width, 1) ? 1 : -1;
+        SendMouseMove(step, 0);
+        SendMouseMove(-step, 0);
+        // Pointer acceleration could leave the cursor a pixel off; put it back on the exact pixel.
         SetCursorPos(point.X, point.Y);
     }
 
