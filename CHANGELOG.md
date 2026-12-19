@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.5.1 (December 19, 2026)
+
+- Fixed: some buttons in games ignored the app's clicks even when the click landed right on them, such as Roblox's "Go To Portal" button. These games only notice the mouse being somewhere when it moves the way a real mouse does, and ignored the cursor being put in place, so the button never counted as hovered and ignored the click, however long the mouse rested on it. Every cursor move now ends with a one-pixel step aside and back as real mouse movement, so the game sees where the mouse really is (on Windows).
+
 ## v3.5.0 (December 19, 2026)
 
 - New: **Move mouse** lines. **By an amount** moves the mouse so many steps right and down (negative is left and up) as real mouse movement, all at once or spread over a time you set. First-person game cameras, such as Roblox's, ignore the cursor being put somewhere and turn only for movement like this, so a macro can now turn a game camera by an exact amount. **To a spot** puts the cursor on a spot, as before.
