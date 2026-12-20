@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.6.0 (December 20, 2026)
+
+- New: **Window…** makes a macro for one window. Pick the window and give the text its title has, like "Roblox". When the macro runs, it finds the window nearest the front with that title and brings it to the front. Then it moves every click, area and point to where the window is now. If the window is bigger or smaller than when the macro was made, positions and sizes grow or shrink with its height, from its middle, the way a game's view does. A moved or resized game window no longer needs new positions or parameters: click into the window you want, then start the macro. Picking the window again somewhere else can move the macro's positions along with it. If no such window is open, the run stops and says so. Finding windows works on Windows only.
+
 ## v3.5.1 (December 19, 2026)
 
 - Fixed: some buttons in games ignored the app's clicks even when the click landed right on them, such as Roblox's "Go To Portal" button. These games only notice the mouse being somewhere when it moves the way a real mouse does, and ignored the cursor being put in place, so the button never counted as hovered and ignored the click, however long the mouse rested on it. Every cursor move now ends with a one-pixel step aside and back as real mouse movement, so the game sees where the mouse really is (on Windows).

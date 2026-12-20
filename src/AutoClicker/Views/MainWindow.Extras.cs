@@ -18,7 +18,7 @@ public partial class MainWindow
         ArgumentRows.Fill(StepFunctionArgs, stepFunction, stepFunctionArgs, () => { EditorChanged(); UpdateControls(); });
 
     /// <summary>Puts <paramref name="from"/>'s lines, parameters, triggers and name in the window's macro.</summary>
-    void SetMacro(IEnumerable<MacroStep> steps, IEnumerable<MacroParameter> parameters, IEnumerable<MacroTrigger> triggers, string? name)
+    void SetMacro(IEnumerable<MacroStep> steps, IEnumerable<MacroParameter> parameters, IEnumerable<MacroTrigger> triggers, MacroWindow? window, string? name)
     {
         var stepList = steps.ToList();
         var parameterList = parameters.ToList();
@@ -29,6 +29,7 @@ public partial class MainWindow
         macro.Parameters.AddRange(parameterList);
         macro.Triggers.Clear();
         macro.Triggers.AddRange(triggerList);
+        macro.Window = window;
         macro.Name = name;
     }
 
@@ -46,11 +47,34 @@ public partial class MainWindow
             var result = await ParametersWindow.EditAsync(this, macro);
             if (result == null) return;
             Remember("changing parameters");
-            SetMacro(result.Steps, result.Parameters, macro.Triggers.ToList(), macro.Name);
+            SetMacro(result.Steps, result.Parameters, macro.Triggers.ToList(), macro.Window, macro.Name);
             RebuildStepRows(SelectedLines());
             SaveCurrentMacro();
             transientMessage = result.Parameters.Count == 0 ? "This macro has no parameters."
                 : "Parameters: " + string.Join(", ", result.Parameters.Select(p => p.Name + " = " + p.Default)) + ".";
+        }
+        finally
+        {
+            editingExtras = false;
+            UpdateControls();
+        }
+    }
+
+    async Task EditWindowAsync()
+    {
+        if (editingExtras || IsBusy || IsRecording) return;
+        editingExtras = true;
+        try
+        {
+            EndEditing();
+            var result = await WindowSetupWindow.EditAsync(this, backend, macro);
+            if (result == null) return;
+            Remember("changing the window");
+            SetMacro(result.Steps, macro.Parameters.ToList(), result.Triggers, result.Window, macro.Name);
+            RebuildStepRows(SelectedLines());
+            SaveCurrentMacro();
+            transientMessage = result.Window == null ? "This macro isn't made for a window: its positions are spots on the screen."
+                : "Made for " + result.Window.Describe() + ": it fits its positions to that window when it runs.";
         }
         finally
         {

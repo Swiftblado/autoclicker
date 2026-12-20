@@ -35,7 +35,7 @@ public sealed class MacroAction : IInputAction
     /// <param name="lag">Told when the macro is only waiting or looking, so lag protection doesn't judge those times.</param>
     /// <param name="human">Human-like input, or <see cref="Humanizer.Off"/> (the default) for exact input.</param>
     public MacroAction(IInputBackend backend, Macro macro, RunControl? control = null, LagGovernor? lag = null, Humanizer? human = null)
-        : this(backend, macro, control ?? new RunControl(), lag, human ?? Humanizer.Off, callers: [], arguments: null, callerValues: null)
+        : this(backend, macro, control ?? new RunControl(), lag, human ?? Humanizer.Off, callers: [], arguments: null, callerValues: null, caller: null)
     {
     }
 
@@ -45,11 +45,14 @@ public sealed class MacroAction : IInputAction
     /// go on for ever. Empty for the macro the run started with.
     /// </param>
     /// <param name="arguments">For a function: the values its Function line gives its parameters.</param>
+    /// <param name="caller">For a function: the macro running it, whose window it uses if it has none of its own.</param>
     /// <param name="callerValues">For a function: the parameter values of the macro running it, for "{name}" arguments.</param>
     MacroAction(IInputBackend backend, Macro macro, RunControl control, LagGovernor? lag, Humanizer human, IReadOnlyList<string> callers,
-        IReadOnlyDictionary<string, string>? arguments, IReadOnlyDictionary<string, string>? callerValues)
+        IReadOnlyDictionary<string, string>? arguments, IReadOnlyDictionary<string, string>? callerValues, MacroAction? caller)
     {
         this.backend = backend;
+        this.caller = caller;
+        window = macro.Window?.Clone();
         this.control = control;
         this.lag = lag;
         this.human = human;
@@ -87,7 +90,7 @@ public sealed class MacroAction : IInputAction
         name ??= "";
         bool loops = chain.Contains(name, StringComparer.OrdinalIgnoreCase) || chain.Count >= MaxFunctionDepth;
         var called = loops || name.Length == 0 ? null : MacroLibrary.Load(name);
-        return called == null ? null : new MacroAction(backend, called, control, lag, human, [.. chain, name], arguments, values);
+        return called == null ? null : new MacroAction(backend, called, control, lag, human, [.. chain, name], arguments, values, this);
     }
 
     /// <summary>How deep functions may run inside functions.</summary>
@@ -95,6 +98,49 @@ public sealed class MacroAction : IInputAction
 
     /// <summary>Set for a function's lines: a go-to-line pressed meanwhile is for the macro that ran it.</summary>
     readonly bool nested;
+
+    /// <summary>For a function: the macro running it.</summary>
+    readonly MacroAction? caller;
+
+    /// <summary>The window the macro was made for, if any.</summary>
+    readonly MacroWindow? window;
+
+    /// <summary>Set once the lines have been fitted to the window (on the first pass).</summary>
+    bool placed;
+
+    /// <summary>How the lines were moved to fit the window; null when they weren't.</summary>
+    WindowFit? fit;
+
+    /// <summary>Why the run ended early, in words for the user (its window wasn't found, say); null otherwise.</summary>
+    public string? EndNote { get; private set; }
+
+    /// <summary>
+    /// On the first pass: finds the window the macro was made for, puts it in front and fits every
+    /// line, check and trigger to where it is now. A function made for no window of its own takes
+    /// the window of the macro running it. False when the window isn't open.
+    /// </summary>
+    bool Place()
+    {
+        if (placed) return true;
+        if (window != null && WindowFinder.Supported)
+        {
+            if (WindowFinder.Frontmost(window.Title) is not { } found)
+            {
+                EndNote = "No " + (window.Title.Length == 0 ? "window" : "window with “" + window.Title + "” in its title") +
+                          " is open" + (nested ? " for the function “" + labelPrefix.Trim().Trim('“', '”') + "”" : "") + ".";
+                return false;
+            }
+            fit = new WindowFit(window.Inside, WindowFinder.BringForward(found).Inside);
+        }
+        else if (window == null) fit = caller?.fit;
+        placed = true;
+        if (fit is { Unchanged: false } moved)
+        {
+            moved.Apply(steps);
+            foreach (var trigger in triggers) moved.Apply(trigger.Condition);
+        }
+        return true;
+    }
 
     /// <summary>This macro's parameter values, by name.</summary>
     readonly Dictionary<string, string> values;
@@ -165,6 +211,11 @@ public sealed class MacroAction : IInputAction
         // Badly nested blocks can't run; the editor won't start such a macro, but a key binding
         // saved elsewhere might hold one.
         if (blocks.Problem != null) return;
+        if (!Place())
+        {
+            EndRun = true;
+            return;
+        }
 
         var loops = new List<Loop>();
         var watching = StartTriggers(cancel);
@@ -366,6 +417,7 @@ public sealed class MacroAction : IInputAction
                             if (function.EndRun)
                             {
                                 EndRun = true;
+                                EndNote ??= function.EndNote;
                                 return;
                             }
                         }
@@ -640,7 +692,10 @@ public sealed class MacroAction : IInputAction
                 // Wait for the macro to reach the end of the line it's on.
                 if (WaitHandle.WaitAny([parked.WaitHandle, stop.WaitHandle]) != 0) return;
                 state.Action!.Perform(run);
-                if (state.Action.EndRun) Volatile.Write(ref endRunRequested, true);
+                if (state.Action.EndRun) {
+                    EndNote ??= state.Action.EndNote;
+                    Volatile.Write(ref endRunRequested, true);
+                }
             }
             finally
             {

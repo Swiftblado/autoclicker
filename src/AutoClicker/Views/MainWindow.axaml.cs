@@ -87,7 +87,7 @@ public partial class MainWindow : Window
     readonly object recordLock = new();
 
     /// <summary>The macro's lines as they were before a change, for Undo and Redo.</summary>
-    sealed record MacroSnapshot(List<MacroStep> Steps, List<MacroParameter> Parameters, List<MacroTrigger> Triggers, string? Name, int Selected, string What);
+    sealed record MacroSnapshot(List<MacroStep> Steps, List<MacroParameter> Parameters, List<MacroTrigger> Triggers, MacroWindow? Window, string? Name, int Selected, string What);
     readonly List<MacroSnapshot> undoStack = [];
     readonly List<MacroSnapshot> redoStack = [];
 
@@ -193,6 +193,7 @@ public partial class MainWindow : Window
         StepPasteButton.Click += async (_, _) => await PasteLinesAsync();
         MacroParametersButton.Click += async (_, _) => await EditParametersAsync();
         MacroTriggersButton.Click += async (_, _) => await EditTriggersAsync();
+        MacroWindowButton.Click += async (_, _) => await EditWindowAsync();
         LiveChecksBox.IsEnabled = CheckOverlay.Supported;
         LiveChecksBox.IsCheckedChanged += (_, _) => { overlayFailed = false; UpdateOverlay(); };
         StepList.DoubleTapped += async (_, _) => await EditSelectedStepAsync();
@@ -349,9 +350,10 @@ public partial class MainWindow : Window
         StepDeleteButton.IsEnabled = canEditMacro && selectedLines.Count > 0;
         StepDuplicateButton.IsEnabled = StepCopyButton.IsEnabled = canEditMacro && selectedLines.Count > 0;
         StepPasteButton.IsEnabled = canEditMacro;
-        MacroParametersButton.IsEnabled = MacroTriggersButton.IsEnabled = canEditMacro;
+        MacroParametersButton.IsEnabled = MacroTriggersButton.IsEnabled = MacroWindowButton.IsEnabled = canEditMacro;
         MacroParametersButton.Content = macro.Parameters.Count == 0 ? "Parameters…" : "Parameters: " + macro.Parameters.Count;
         MacroTriggersButton.Content = macro.Triggers.Count == 0 ? "Triggers…" : "Triggers: " + macro.Triggers.Count;
+        MacroWindowButton.Content = macro.Window == null ? "Window…" : "Window: " + (macro.Window.Title.Length == 0 ? "in front" : macro.Window.Title);
         StepEditorTitle.Text = editingLine >= 0 ? "Editing line " + (editingLine + 1) + ":" : "Add:";
         if (editingLine >= 0) StepEditorTitle.Foreground = EditingBrush;
         else StepEditorTitle.ClearValue(TextBlock.ForegroundProperty);
@@ -541,7 +543,7 @@ public partial class MainWindow : Window
             text = "Running · " + Counted(mainRun, count) + "." + StepProgress() + LagNote(mainRun) +
                    (hotkeyError == null ? " Press " + HotkeyName + " to stop." : "");
         else if (count > 0)
-            text = "Stopped · " + Counted(mainRun, count) + ".";
+            text = "Stopped · " + Counted(mainRun, count) + "." + (mainRun.EndNote is { } endNote ? " " + endNote : "");
         else if (hotkeyError != null)
             text = HotkeyName + " isn't available as a start/stop key (" + hotkeyError +
                    "). Use the buttons below or pick another key.";
@@ -763,6 +765,7 @@ public partial class MainWindow : Window
         Steps = macro.Clone().Steps,
         Parameters = macro.Parameters.Select(p => p.Clone()).ToList(),
         Triggers = macro.Triggers.Select(t => t.Clone()).ToList(),
+        Window = macro.Window?.Clone(),
         IntervalMs = (double)(Dec(Hours) * 3600000m + Dec(Minutes) * 60000m + Dec(Seconds) * 1000m + Dec(Millis)),
         JitterMs = (int)Dec(Jitter),
         Repeat = RepeatLimited.IsChecked == true ? (long)Dec(RepeatCount) : 0,
@@ -799,7 +802,7 @@ public partial class MainWindow : Window
         {
             if (macro.Steps.Count > 0) Remember("loading a binding's macro");
             SetMacro(setup.Steps.Select(step => step.Clone()), setup.Parameters.Select(p => p.Clone()),
-                setup.Triggers.Select(t => t.Clone()), macro.Name);
+                setup.Triggers.Select(t => t.Clone()), setup.Window?.Clone(), macro.Name);
             RebuildStepRows();
             SaveCurrentMacro();
         }
@@ -969,7 +972,7 @@ public partial class MainWindow : Window
             return;
         }
         string lines = count + (count == 1 ? " line" : " lines");
-        if (Macro.Problem(macro.Steps, macro.Triggers, macro.Parameters) is { } problem)
+        if (Macro.Problem(macro.Steps, macro.Triggers, macro.Parameters, macro.Window) is { } problem)
         {
             MacroSummary.Text = lines + " · " + problem;
             return;
@@ -1674,7 +1677,7 @@ public partial class MainWindow : Window
         if (macro.Steps.Count == 0) return;
         EndEditing();
         Remember("clearing the macro");
-        SetMacro([], [], [], null);
+        SetMacro([], [], [], null, null);
         RebuildStepRows();
         SaveCurrentMacro();
         UpdateControls();
@@ -1684,7 +1687,7 @@ public partial class MainWindow : Window
 
     MacroSnapshot Snapshot(string what) =>
         new(macro.Steps.Select(step => step.Clone()).ToList(), macro.Parameters.Select(p => p.Clone()).ToList(),
-            macro.Triggers.Select(t => t.Clone()).ToList(), macro.Name, StepList.SelectedIndex, what);
+            macro.Triggers.Select(t => t.Clone()).ToList(), macro.Window?.Clone(), macro.Name, StepList.SelectedIndex, what);
 
     /// <summary>Keeps the lines as they are now, before a change described by <paramref name="what"/>, for Undo.</summary>
     void Remember(string what)
@@ -1708,7 +1711,7 @@ public partial class MainWindow : Window
         to.Add(Snapshot(snapshot.What));
 
         SetMacro(snapshot.Steps.Select(step => step.Clone()), snapshot.Parameters.Select(p => p.Clone()),
-            snapshot.Triggers.Select(t => t.Clone()), snapshot.Name);
+            snapshot.Triggers.Select(t => t.Clone()), snapshot.Window?.Clone(), snapshot.Name);
         RebuildStepRows(Math.Min(snapshot.Selected, macro.Steps.Count - 1));
         SaveCurrentMacro();
         validationMessage = null;
@@ -1781,10 +1784,10 @@ public partial class MainWindow : Window
     /// <summary>Whether the macro being edited is empty or exactly as saved, so replacing it loses nothing.</summary>
     bool EditedMacroIsSafe()
     {
-        if (macro.Steps.Count == 0 && macro.Parameters.Count == 0 && macro.Triggers.Count == 0) return true;
+        if (macro.Steps.Count == 0 && macro.Parameters.Count == 0 && macro.Triggers.Count == 0 && macro.Window == null) return true;
         if (string.IsNullOrEmpty(macro.Name) || !MacroLibrary.Exists(macro.Name)) return false;
         var saved = MacroLibrary.Load(macro.Name);
-        return saved != null && saved.ToJson() == new Macro { Name = macro.Name, Steps = macro.Steps, Parameters = macro.Parameters, Triggers = macro.Triggers }.ToJson();
+        return saved != null && saved.ToJson() == new Macro { Name = macro.Name, Steps = macro.Steps, Parameters = macro.Parameters, Triggers = macro.Triggers, Window = macro.Window }.ToJson();
     }
 
     async System.Threading.Tasks.Task LoadFromLibraryAsync()
@@ -1810,7 +1813,7 @@ public partial class MainWindow : Window
         }
 
         Remember("loading \"" + name + "\"");
-        SetMacro(loaded.Steps, loaded.Parameters, loaded.Triggers, name);
+        SetMacro(loaded.Steps, loaded.Parameters, loaded.Triggers, loaded.Window, name);
         transientMessage = "Loaded \"" + name + "\"." + (loaded.UpgradeNote is { } note ? " " + note : "");
         RebuildStepRows();
         SaveCurrentMacro();
@@ -1964,7 +1967,7 @@ public partial class MainWindow : Window
         }
         if (loaded != null)
         {
-            SetMacro(loaded.Steps, loaded.Parameters, loaded.Triggers, loaded.Name);
+            SetMacro(loaded.Steps, loaded.Parameters, loaded.Triggers, loaded.Window, loaded.Name);
             if (loaded.UpgradeNote != null)
             {
                 transientMessage = "The macro was updated for this version. " + loaded.UpgradeNote;

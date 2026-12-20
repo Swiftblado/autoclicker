@@ -41,6 +41,9 @@ public sealed class RunSession
     /// <summary>The macro being run, for its step counter; null for other modes.</summary>
     public MacroAction? Macro { get; private set; }
 
+    /// <summary>Why the last run ended early (its window wasn't found, say); null when it didn't.</summary>
+    public string? EndNote { get; private set; }
+
     /// <summary>Whether this run is currently slowed for lag. Kept by whoever handles <see cref="LagChanged"/>.</summary>
     public bool Slowed { get; set; }
 
@@ -56,6 +59,7 @@ public sealed class RunSession
     {
         Stop();
         Setup = setup;
+        EndNote = null;
         Control.Reset();
         if (startLine > 0) Control.JumpTo(startLine);
         // With the lag check on, every send is timed: a slow one is a sign of lag.
@@ -88,6 +92,7 @@ public sealed class RunSession
         monitor.Stop();
         activity?.Dispose();
         activity = null;
+        if (Macro?.EndNote is { } note) EndNote = note;
         Macro = null;
     }
 }

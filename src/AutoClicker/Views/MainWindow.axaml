@@ -209,6 +209,8 @@
                           ToolTip.Tip="Values this macro can be given when another macro runs it as a function, like which key to hold or which color to look for. Tie them to settings of its lines and checks." />
                   <Button x:Name="MacroTriggersButton" Content="Triggers…"
                           ToolTip.Tip="Saved macros that run by themselves while this macro runs: when something shows up on screen, or every so often. The macro waits between lines while one runs." />
+                  <Button x:Name="MacroWindowButton" Content="Window…"
+                          ToolTip.Tip="The window this macro is made for. When it runs it finds that window, brings it to the front and fits every position to where it is now, and to its size." />
                 </StackPanel>
 
                 <TextBlock x:Name="MacroSummary" Classes="unit" Margin="2,0,0,0" Text="No steps yet." TextWrapping="Wrap" />

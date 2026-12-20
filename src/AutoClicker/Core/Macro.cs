@@ -33,6 +33,9 @@ public sealed class Macro
     /// <summary>Watched in the background while the macro runs; see <see cref="MacroTrigger"/>.</summary>
     public List<MacroTrigger> Triggers { get; set; } = new();
 
+    /// <summary>The window it was made for, if any: it finds that window when it runs and fits its positions to it.</summary>
+    public MacroWindow? Window { get; set; }
+
     /// <summary>"Macros" folder next to the settings file; used as the file dialog's starting folder.</summary>
     public static string DefaultFolder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -135,6 +138,7 @@ public sealed class Macro
         foreach (var step in Steps) clone.Steps.Add(step.Clone());
         clone.Parameters = Parameters.Select(p => p.Clone()).ToList();
         clone.Triggers = Triggers.Select(t => t.Clone()).ToList();
+        clone.Window = Window?.Clone();
         return clone;
     }
 
@@ -150,9 +154,11 @@ public sealed class Macro
     }
 
     /// <summary>What stops the macro, triggers included, from running, in words for the user; null when it can run.</summary>
-    public static string? Problem(List<MacroStep> steps, IReadOnlyList<MacroTrigger>? triggers, IReadOnlyList<MacroParameter>? parameters = null)
+    public static string? Problem(List<MacroStep> steps, IReadOnlyList<MacroTrigger>? triggers, IReadOnlyList<MacroParameter>? parameters = null,
+        MacroWindow? window = null)
     {
         if (Problem(steps) is { } trouble) return trouble;
+        if (window?.Problem() is { } windowTrouble) return windowTrouble;
         if (parameters != null)
             foreach (var p in parameters)
                 if (!MacroParameters.IsValid(p.Kind, p.Default))
