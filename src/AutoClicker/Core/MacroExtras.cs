@@ -72,15 +72,26 @@ public sealed class MacroParameter
 
 public enum TriggerKind
 {
-    /// <summary>Runs its function each time its condition turns true.</summary>
+    /// <summary>Runs its lines each time its condition turns true.</summary>
     WhenSeen,
-    /// <summary>Runs its function every so often.</summary>
+    /// <summary>Runs its lines every so often.</summary>
     Every
 }
 
+/// <summary>What the macro does about a trigger that went off.</summary>
+public enum TriggerThen
+{
+    /// <summary>The macro waits between lines while the trigger's lines run, then carries on.</summary>
+    Resume,
+    /// <summary>The macro waits between lines while the trigger's lines run, then starts this pass over from its first line.</summary>
+    Restart,
+    /// <summary>The macro carries on; once the whole run has ended by itself, the trigger's lines run once.</summary>
+    AfterRun
+}
+
 /// <summary>
-/// Watches in the background for as long as the macro runs, and when it fires, holds the macro
-/// between lines, runs a saved macro, then lets the macro carry on.
+/// Watches in the background for as long as the macro runs, and when it goes off runs its own
+/// lines; <see cref="Then"/> says what the macro does about it.
 /// </summary>
 public sealed class MacroTrigger
 {
@@ -90,30 +101,76 @@ public sealed class MacroTrigger
     public Condition? Condition { get; set; }
     /// <summary>WhenSeen: how often to look, in ms. Every: how often to run, in ms.</summary>
     public int IntervalMs { get; set; } = 500;
-    /// <summary>The saved macro to run.</summary>
-    public string? MacroName { get; set; }
-    /// <summary>Values for that macro's parameters, by name.</summary>
-    public Dictionary<string, string>? Arguments { get; set; }
+    public TriggerThen Then { get; set; }
+
+    List<MacroStep> steps = new();
+    string? oldName;
+    Dictionary<string, string>? oldArguments;
+
+    /// <summary>The lines it runs. They can use the macro's parameters.</summary>
+    public List<MacroStep> Steps
+    {
+        get
+        {
+            // Before 3.7 a trigger ran one saved macro: that is now its one line.
+            if (!string.IsNullOrEmpty(oldName))
+            {
+                if (steps.Count == 0) steps.Add(MacroStep.MakeFunction(oldName, oldArguments));
+                oldName = null;
+                oldArguments = null;
+            }
+            return steps;
+        }
+        set => steps = value ?? new();
+    }
+
+    /// <summary>Read from files before 3.7 only; see <see cref="Steps"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MacroName { get => null; set => oldName = value; }
+
+    /// <summary>Read from files before 3.7 only; see <see cref="Steps"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Arguments { get => null; set => oldArguments = value; }
 
     public MacroTrigger Clone() => new()
     {
-        Enabled = Enabled, Kind = Kind, Condition = Condition?.Clone(), IntervalMs = IntervalMs, MacroName = MacroName,
-        Arguments = Arguments == null ? null : new Dictionary<string, string>(Arguments)
+        Enabled = Enabled, Kind = Kind, Condition = Condition?.Clone(), IntervalMs = IntervalMs, Then = Then,
+        Steps = Steps.Select(step => step.Clone()).ToList()
     };
+
+    /// <summary>The three choices of <see cref="Then"/>, in words, in the order the trigger window lists them.</summary>
+    public static string DescribeThen(TriggerThen then) => then switch
+    {
+        TriggerThen.Restart => "then the macro starts over",
+        TriggerThen.AfterRun => "once the run ends",
+        _ => "then the macro carries on"
+    };
+
+    /// <summary>The trigger's lines in a few words.</summary>
+    public string DescribeLines()
+    {
+        var lines = Steps;
+        return lines.Count switch
+        {
+            0 => "no lines yet",
+            1 => lines[0].Describe(),
+            _ => lines.Count + " lines (" + lines[0].Describe() + ", …)"
+        };
+    }
 
     public string Describe()
     {
         string when = Kind == TriggerKind.Every
             ? "Every " + MacroStep.Time(IntervalMs)
             : "When " + (Condition?.Describe() ?? "(no condition)") + " (looked for every " + MacroStep.Time(IntervalMs) + ")";
-        return (Enabled ? "" : "[off] ") + when + ": run “" + (MacroName ?? "") + "”" + MacroParameters.DescribeArguments(Arguments);
+        return (Enabled ? "" : "[off] ") + when + ": " + DescribeLines() + ", " + DescribeThen(Then);
     }
 
     /// <summary>What stops it from working, in words for the user; null when it can.</summary>
     public string? Problem()
     {
-        if (string.IsNullOrEmpty(MacroName)) return "has no function chosen.";
-        if (MacroLibrary.Load(MacroName) == null) return "runs “" + MacroName + "”, which isn't a saved macro anymore.";
+        if (Steps.Count == 0) return "has no lines yet. Press Edit its lines in Triggers… to add some.";
+        if (Macro.Problem(Steps) is { } lines) return "can't run its lines. " + lines;
         if (Kind == TriggerKind.WhenSeen)
         {
             if (Condition == null || !Condition.Checks().Any()) return "has nothing to watch for.";

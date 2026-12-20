@@ -72,9 +72,15 @@ Lines inside a block are indented, with a guide line per level, and blocks can g
 
 #### Parameters and triggers
 
-**Parameters…** gives the macro values another macro can set when it runs it as a function: a number (a time, a position, a size), a color or a key, each with a default. Below them, tie any setting of a line or of a screen check inside it (a key line's key, a hold time, a check's color or area, a measure's limits, and so on) to a parameter. Run on its own, the macro uses the defaults.
+**Parameters…** gives the macro values another macro can set when it runs it as a function: a number (a time, a position, a size), a color or a key, each with a default. Below them, tie any setting of a line or of a screen check inside it (a key line's key, a hold time, a check's color or area, a measure's limits, and so on) to a parameter. Triggers' lines can be tied too. Run on its own, the macro uses the defaults.
 
-**Triggers…** adds saved macros that run by themselves while the macro runs: **when something shows up on screen** (a condition, looked at every so often; it goes off once each time the condition turns true) or **every so often**. When one goes off, the macro finishes the line it's on and waits while the trigger's macro runs, then carries on. A Stop line in a trigger's macro ends the whole run. Triggers don't go off while paused, and only the macro you start runs its triggers.
+**Triggers…** adds triggers that go off by themselves while the macro runs: **when something shows up on screen** (a condition, looked at every so often; it goes off once each time the condition turns true) or **every so often**. Each trigger has its own lines, of any kind: select it and press **Edit its lines…**, and the main list shows its lines to add and change like the macro's own (a Function line runs a saved macro), until you press **Back to the macro**. Its lines can use the macro's parameters. Each trigger also has one of three choices for when it goes off:
+
+- **Do the trigger after the run ends**: the macro carries on, and once the whole run has ended by itself (its passes done, or a Stop line) the trigger's lines run once. Not when you stop the run yourself.
+- **Do the trigger and resume the run**: the macro finishes the line it's on and waits while the trigger's lines run, then carries on.
+- **Do the trigger and restart the run**: the same, but then the macro starts this pass over from its first line. The pass count carries on.
+
+A Stop line among a trigger's lines ends the whole run. Triggers don't go off while paused, and only the macro you start runs its triggers.
 
 Adding an If, While or For adds its End line too and selects it, so the next lines you add go inside. **Delete** on an If, While or For (or its End line) removes the block's frame (its Else if, Else and End lines too) and keeps the lines inside. Double-click an If, Else if or While to change its condition, or any other line to edit it in place. A macro whose blocks don't match up says what's wrong above the list and won't start.
 

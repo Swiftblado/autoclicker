@@ -148,7 +148,11 @@ sealed class WindowSetupWindow : Window
         {
             var fit = new WindowFit(original.Inside, window.Inside);
             fit.Apply(steps);
-            foreach (var trigger in triggers) fit.Apply(trigger.Condition);
+            foreach (var trigger in triggers)
+            {
+                fit.Apply(trigger.Condition);
+                fit.Apply(trigger.Steps);
+            }
         }
         Close(new Result(window, steps, triggers));
     }

@@ -87,7 +87,8 @@ public partial class MainWindow : Window
     readonly object recordLock = new();
 
     /// <summary>The macro's lines as they were before a change, for Undo and Redo.</summary>
-    sealed record MacroSnapshot(List<MacroStep> Steps, List<MacroParameter> Parameters, List<MacroTrigger> Triggers, MacroWindow? Window, string? Name, int Selected, string What);
+    /// <param name="Editing">The trigger whose lines the list showed (from 0), or -1 for the macro's own.</param>
+    sealed record MacroSnapshot(List<MacroStep> Steps, List<MacroParameter> Parameters, List<MacroTrigger> Triggers, MacroWindow? Window, string? Name, int Selected, string What, int Editing);
     readonly List<MacroSnapshot> undoStack = [];
     readonly List<MacroSnapshot> redoStack = [];
 
@@ -193,6 +194,8 @@ public partial class MainWindow : Window
         StepPasteButton.Click += async (_, _) => await PasteLinesAsync();
         MacroParametersButton.Click += async (_, _) => await EditParametersAsync();
         MacroTriggersButton.Click += async (_, _) => await EditTriggersAsync();
+        TriggerLinesSettingsButton.Click += async (_, _) => await EditTriggersAsync();
+        TriggerLinesBackButton.Click += (_, _) => ShowTriggerLines(-1);
         MacroWindowButton.Click += async (_, _) => await EditWindowAsync();
         LiveChecksBox.IsEnabled = CheckOverlay.Supported;
         LiveChecksBox.IsCheckedChanged += (_, _) => { overlayFailed = false; UpdateOverlay(); };
@@ -346,18 +349,18 @@ public partial class MainWindow : Window
         StepReplaceButton.IsVisible = editingLine < 0;
         StepReplaceButton.IsEnabled = canEditMacro && selectedLines.Count == 1;
         StepUpButton.IsEnabled = canEditMacro && selectedLines.Count > 0 && selectedLines[0] > 0;
-        StepDownButton.IsEnabled = canEditMacro && selectedLines.Count > 0 && selectedLines[^1] < macro.Steps.Count - 1;
+        StepDownButton.IsEnabled = canEditMacro && selectedLines.Count > 0 && selectedLines[^1] < Lines.Count - 1;
         StepDeleteButton.IsEnabled = canEditMacro && selectedLines.Count > 0;
         StepDuplicateButton.IsEnabled = StepCopyButton.IsEnabled = canEditMacro && selectedLines.Count > 0;
         StepPasteButton.IsEnabled = canEditMacro;
-        MacroParametersButton.IsEnabled = MacroTriggersButton.IsEnabled = MacroWindowButton.IsEnabled = canEditMacro;
+        MacroParametersButton.IsEnabled = MacroTriggersButton.IsEnabled = MacroWindowButton.IsEnabled = TriggerLinesSettingsButton.IsEnabled = canEditMacro;
         MacroParametersButton.Content = macro.Parameters.Count == 0 ? "Parameters…" : "Parameters: " + macro.Parameters.Count;
         MacroTriggersButton.Content = macro.Triggers.Count == 0 ? "Triggers…" : "Triggers: " + macro.Triggers.Count;
         MacroWindowButton.Content = macro.Window == null ? "Window…" : "Window: " + (macro.Window.Title.Length == 0 ? "in front" : macro.Window.Title);
         StepEditorTitle.Text = editingLine >= 0 ? "Editing line " + (editingLine + 1) + ":" : "Add:";
         if (editingLine >= 0) StepEditorTitle.Foreground = EditingBrush;
         else StepEditorTitle.ClearValue(TextBlock.ForegroundProperty);
-        StepClearButton.IsEnabled = canEditMacro && macro.Steps.Count > 0;
+        StepClearButton.IsEnabled = canEditMacro && Lines.Count > 0;
         StepUndoButton.IsEnabled = canEditMacro && undoStack.Count > 0;
         StepRedoButton.IsEnabled = canEditMacro && redoStack.Count > 0;
         ToolTip.SetTip(StepUndoButton, undoStack.Count > 0 ? "Undo " + undoStack[^1].What + " (Ctrl+Z)." : "Undoes the last change to the lines (Ctrl+Z).");
@@ -401,7 +404,7 @@ public partial class MainWindow : Window
         ShowAim(StepDragFromCheckText, dragFromCheck);
         ShowAim(StepDragToCheckText, dragToCheck);
         StepAimTip.IsVisible = (type == TypeClick && clickAims) || (type == TypeDrag && (fromAims || toAims));
-        StepGoToLine.Maximum = Math.Max(1, macro.Steps.Count + 1);
+        StepGoToLine.Maximum = Math.Max(1, Lines.Count + 1);
         StepControlHint.Text = ControlHint(type);
         StepControlHint.IsVisible = StepControlHint.Text != null;
 
@@ -623,6 +626,8 @@ public partial class MainWindow : Window
     {
         var setup = BuildSetup();
         if (setup == null) { mainRun.Stop(); UpdateControls(); return; }
+        // The list follows the running line, which is one of the macro's own.
+        if (EditingTriggerLines) ShowTriggerLines(-1);
         SaveSettings();
         BeforeRunStarts();
         mainRun.Start(setup, startLine: startLine);
@@ -880,7 +885,7 @@ public partial class MainWindow : Window
         else
         {
             Remember("recording");
-            macro.Steps.AddRange(steps);
+            Lines.AddRange(steps);
             transientMessage = "Added " + steps.Count + (steps.Count == 1 ? " step" : " steps") + " from the recording.";
             RebuildStepRows();
             SaveCurrentMacro();
@@ -943,15 +948,15 @@ public partial class MainWindow : Window
     /// <summary>Redraws the list from the macro, selecting <paramref name="select"/> (line indexes from 0).</summary>
     void RebuildStepRows(IEnumerable<int>? select = null)
     {
-        var blocks = MacroBlocks.Analyze(macro.Steps);
-        if (editingLine >= macro.Steps.Count) editingLine = -1;
+        var blocks = MacroBlocks.Analyze(Lines);
+        if (editingLine >= Lines.Count) editingLine = -1;
         bool was = selectingFromCode;
         selectingFromCode = true;
         try
         {
             stepRows.Clear();
-            for (int i = 0; i < macro.Steps.Count; i++)
-                stepRows.Add(new StepRow(i + 1, blocks.Depth[i], macro.Steps[i].Describe(), macro.Steps[i].IsControl, i == editingLine));
+            for (int i = 0; i < Lines.Count; i++)
+                stepRows.Add(new StepRow(i + 1, blocks.Depth[i], Lines[i].Describe(), Lines[i].IsControl, i == editingLine));
             if (select != null) SelectLines(select);
         }
         finally
@@ -965,14 +970,16 @@ public partial class MainWindow : Window
 
     void UpdateMacroSummary()
     {
-        int count = macro.Steps.Count;
+        UpdateTriggerLinesBar();
+        int count = Lines.Count;
         if (count == 0)
         {
-            MacroSummary.Text = "No steps yet — record one, or add steps below.";
+            MacroSummary.Text = EditingTriggerLines ? "This trigger has no lines yet — add some below." : "No steps yet — record one, or add steps below.";
             return;
         }
         string lines = count + (count == 1 ? " line" : " lines");
-        if (Macro.Problem(macro.Steps, macro.Triggers, macro.Parameters, macro.Window) is { } problem)
+        var problem = EditingTriggerLines ? Macro.Problem(Lines) : Macro.Problem(macro.Steps, macro.Triggers, macro.Parameters, macro.Window);
+        if (problem != null)
         {
             MacroSummary.Text = lines + " · " + problem;
             return;
@@ -983,28 +990,28 @@ public partial class MainWindow : Window
                                 "put it inside one that checks the same thing, so it only runs when the target is there.";
             return;
         }
-        if (macro.Steps.Exists(step => step.IsControl))
+        if (Lines.Exists(step => step.IsControl))
         {
             MacroSummary.Text = lines + (string.IsNullOrEmpty(macro.Name) ? "" : " · " + macro.Name);
             return;
         }
-        int ms = macro.TotalDurationMs;
+        int ms = new Macro { Steps = Lines }.TotalDurationMs;
         string length = ms >= 1000
             ? (ms / 1000.0).ToString("0.#", CultureInfo.CurrentCulture) + " s"
             : ms + " ms";
-        MacroSummary.Text = lines + " · one pass takes about " + length;
+        MacroSummary.Text = lines + (EditingTriggerLines ? " · they take about " : " · one pass takes about ") + length;
     }
 
     /// <summary>The first click or drag aimed by a screen check that isn't inside an If or While; null if there's none.</summary>
     int? UnguardedAim()
     {
-        var blocks = MacroBlocks.Analyze(macro.Steps);
-        for (int i = 0; i < macro.Steps.Count; i++)
+        var blocks = MacroBlocks.Analyze(Lines);
+        for (int i = 0; i < Lines.Count; i++)
         {
-            if (!macro.Steps[i].AimChecks.Any()) continue;
+            if (!Lines[i].AimChecks.Any()) continue;
             bool guarded = false;
             for (int j = 0; j < i && !guarded; j++)
-                guarded = macro.Steps[j].Kind is StepKind.If or StepKind.While && blocks.End[j] > i;
+                guarded = Lines[j].Kind is StepKind.If or StepKind.While && blocks.End[j] > i;
             if (!guarded) return i;
         }
         return null;
@@ -1117,7 +1124,7 @@ public partial class MainWindow : Window
         if (type is TypeIf or TypeElseIf or TypeWhile)
         {
             // Replacing a line that has a condition starts from it; anything else starts fresh.
-            var existing = selected >= 0 ? macro.Steps[selected] : null;
+            var existing = selected >= 0 ? Lines[selected] : null;
             step = await EditConditionAsync(type == TypeWhile ? StepKind.While : type == TypeIf ? StepKind.If : StepKind.ElseIf,
                 existing?.Condition != null ? existing : null);
             if (step == null) return;
@@ -1127,7 +1134,7 @@ public partial class MainWindow : Window
             step = BuildStepFromEditor();
             if (step == null) { UpdateControls(); return; }
         }
-        if (selected >= 0 && selected < macro.Steps.Count) ReplaceStep(selected, step);
+        if (selected >= 0 && selected < Lines.Count) ReplaceStep(selected, step);
         else InsertStep(step);
     }
 
@@ -1184,8 +1191,8 @@ public partial class MainWindow : Window
     async System.Threading.Tasks.Task EditSelectedStepAsync()
     {
         int selected = StepList.SelectedIndex;
-        if (IsBusy || IsRecording || selected < 0 || selected >= macro.Steps.Count) return;
-        var step = macro.Steps[selected];
+        if (IsBusy || IsRecording || selected < 0 || selected >= Lines.Count) return;
+        var step = Lines[selected];
         if (step.Kind is StepKind.If or StepKind.ElseIf or StepKind.While)
         {
             EndEditing();
@@ -1312,8 +1319,8 @@ public partial class MainWindow : Window
     void EditorChanged()
     {
         if (loadingEditor || editingLine < 0) return;
-        if (editingLine >= macro.Steps.Count) { EndEditing(); return; }
-        var old = macro.Steps[editingLine];
+        if (editingLine >= Lines.Count) { EndEditing(); return; }
+        var old = Lines[editingLine];
         int type = StepTypeBox.SelectedIndex;
         bool fits = old.Kind == StepKind.For ? type == TypeFor : IsPlainType(type);
         if (!fits)
@@ -1334,8 +1341,8 @@ public partial class MainWindow : Window
             Remember("editing line " + (editingLine + 1));
             editRemembered = true;
         }
-        macro.Steps[editingLine] = step;
-        var blocks = MacroBlocks.Analyze(macro.Steps);
+        Lines[editingLine] = step;
+        var blocks = MacroBlocks.Analyze(Lines);
         selectingFromCode = true;
         try
         {
@@ -1357,14 +1364,14 @@ public partial class MainWindow : Window
         int line = editingLine;
         editingLine = -1;
         if (transientMessage?.StartsWith("Editing line", StringComparison.Ordinal) == true) transientMessage = null;
-        if (line < stepRows.Count && line < macro.Steps.Count)
+        if (line < stepRows.Count && line < Lines.Count)
         {
-            var blocks = MacroBlocks.Analyze(macro.Steps);
+            var blocks = MacroBlocks.Analyze(Lines);
             var keep = SelectedLines();
             selectingFromCode = true;
             try
             {
-                stepRows[line] = new StepRow(line + 1, blocks.Depth[line], macro.Steps[line].Describe(), macro.Steps[line].IsControl);
+                stepRows[line] = new StepRow(line + 1, blocks.Depth[line], Lines[line].Describe(), Lines[line].IsControl);
                 SelectLines(keep);
             }
             finally
@@ -1393,7 +1400,7 @@ public partial class MainWindow : Window
 
     /// <summary>The selected lines, top to bottom.</summary>
     List<int> SelectedLines() =>
-        StepList.Selection.SelectedIndexes.Where(i => i >= 0 && i < macro.Steps.Count).Distinct().Order().ToList();
+        StepList.Selection.SelectedIndexes.Where(i => i >= 0 && i < Lines.Count).Distinct().Order().ToList();
 
     void SelectLines(IEnumerable<int> lines)
     {
@@ -1420,13 +1427,13 @@ public partial class MainWindow : Window
     {
         Remember(step.OpensBlock ? "adding " + MacroBlocks.Name(step.Kind) : "adding a line");
         var selected = SelectedLines();
-        int at = selected.Count > 0 ? selected[^1] + 1 : macro.Steps.Count;
+        int at = selected.Count > 0 ? selected[^1] + 1 : Lines.Count;
         var added = new List<MacroStep> { step };
         if (step.Closer is { } closer) added.Add(MacroStep.Make(closer));
 
-        macro.Steps.InsertRange(at, added);
+        Lines.InsertRange(at, added);
         int shift = added.Count;
-        Macro.Renumber(macro.Steps, n => n > at ? n + shift : n);
+        Macro.Renumber(Lines, n => n > at ? n + shift : n);
         RebuildStepRows([at]);
         SaveCurrentMacro();
         UpdateControls();
@@ -1440,16 +1447,16 @@ public partial class MainWindow : Window
     void ReplaceStep(int index, MacroStep step)
     {
         Remember("changing line " + (index + 1));
-        var old = macro.Steps[index];
-        int oldEnd = old.OpensBlock ? MacroBlocks.Analyze(macro.Steps).End[index] : -1;
-        macro.Steps[index] = step;
+        var old = Lines[index];
+        int oldEnd = old.OpensBlock ? MacroBlocks.Analyze(Lines).End[index] : -1;
+        Lines[index] = step;
         if (step.Closer is { } closer)
         {
-            if (oldEnd >= 0) macro.Steps[oldEnd] = MacroStep.Make(closer);
+            if (oldEnd >= 0) Lines[oldEnd] = MacroStep.Make(closer);
             else if (!old.OpensBlock)
             {
-                macro.Steps.Insert(index + 1, MacroStep.Make(closer));
-                Macro.Renumber(macro.Steps, n => n > index + 1 ? n + 1 : n);
+                Lines.Insert(index + 1, MacroStep.Make(closer));
+                Macro.Renumber(Lines, n => n > index + 1 ? n + 1 : n);
             }
         }
         RebuildStepRows([index]);
@@ -1463,7 +1470,7 @@ public partial class MainWindow : Window
         var lines = SelectedLines();
         if (lines.Count == 0) return;
         if (offset < 0 && lines[0] > 0) MoveLines(lines, lines[0] - 1);
-        else if (offset > 0 && lines[^1] < macro.Steps.Count - 1) MoveLines(lines, lines[^1] + 2);
+        else if (offset > 0 && lines[^1] < Lines.Count - 1) MoveLines(lines, lines[^1] + 2);
     }
 
     /// <summary>
@@ -1472,7 +1479,7 @@ public partial class MainWindow : Window
     /// </summary>
     bool MoveLines(List<int> lines, int before)
     {
-        int count = macro.Steps.Count;
+        int count = Lines.Count;
         var moving = new HashSet<int>(lines.Where(i => i >= 0 && i < count));
         if (moving.Count == 0) return false;
 
@@ -1487,11 +1494,11 @@ public partial class MainWindow : Window
         Remember(moving.Count == 1 ? "moving line " + (moving.First() + 1) : "moving " + moving.Count + " lines");
         var newIndex = new int[count];
         for (int i = 0; i < count; i++) newIndex[order[i]] = i;
-        var steps = order.Select(i => macro.Steps[i]).ToList();
-        macro.Steps.Clear();
-        macro.Steps.AddRange(steps);
+        var steps = order.Select(i => Lines[i]).ToList();
+        Lines.Clear();
+        Lines.AddRange(steps);
         // Line numbers are 1-based; one past the end stays one past the end.
-        Macro.Renumber(macro.Steps, n => n >= 1 && n <= count ? newIndex[n - 1] + 1 : n);
+        Macro.Renumber(Lines, n => n >= 1 && n <= count ? newIndex[n - 1] + 1 : n);
         RebuildStepRows(moving.Select(i => newIndex[i]).Order());
         SaveCurrentMacro();
         UpdateControls();
@@ -1510,11 +1517,11 @@ public partial class MainWindow : Window
         Remember(lines.Count == 1 ? "deleting line " + (lines[0] + 1) : "deleting " + lines.Count + " lines");
 
         var remove = new SortedSet<int>();
-        var blocks = MacroBlocks.Analyze(macro.Steps);
+        var blocks = MacroBlocks.Analyze(Lines);
         foreach (int index in lines)
         {
             remove.Add(index);
-            var step = macro.Steps[index];
+            var step = Lines[index];
             int opener = step.OpensBlock ? index
                 : step.Kind is StepKind.EndIf or StepKind.EndWhile or StepKind.EndFor ? blocks.Open[index]
                 : -1;
@@ -1528,19 +1535,19 @@ public partial class MainWindow : Window
         }
 
         // Every old line's new number; a removed line's jumps land on the line that follows it.
-        var newLine = new int[macro.Steps.Count + 2];
+        var newLine = new int[Lines.Count + 2];
         int kept = 0;
-        for (int i = 0; i < macro.Steps.Count; i++)
+        for (int i = 0; i < Lines.Count; i++)
         {
             if (!remove.Contains(i)) kept++;
             newLine[i + 1] = remove.Contains(i) ? kept + 1 : kept;
         }
-        newLine[macro.Steps.Count + 1] = kept + 1;
+        newLine[Lines.Count + 1] = kept + 1;
 
-        foreach (int i in remove.Reverse()) macro.Steps.RemoveAt(i);
-        Macro.Renumber(macro.Steps, n => n >= 1 && n < newLine.Length ? newLine[n] : n);
+        foreach (int i in remove.Reverse()) Lines.RemoveAt(i);
+        Macro.Renumber(Lines, n => n >= 1 && n < newLine.Length ? newLine[n] : n);
         // The line above what was deleted stays selected, ready for the next edit there.
-        RebuildStepRows([Math.Min(Math.Max(0, remove.Min - 1), macro.Steps.Count - 1)]);
+        RebuildStepRows([Math.Min(Math.Max(0, remove.Min - 1), Lines.Count - 1)]);
         SaveCurrentMacro();
         UpdateControls();
     }
@@ -1674,10 +1681,18 @@ public partial class MainWindow : Window
 
     void ClearSteps()
     {
-        if (macro.Steps.Count == 0) return;
+        if (Lines.Count == 0) return;
         EndEditing();
-        Remember("clearing the macro");
-        SetMacro([], [], [], null, null);
+        if (EditingTriggerLines)
+        {
+            Remember("clearing the trigger's lines");
+            Lines.Clear();
+        }
+        else
+        {
+            Remember("clearing the macro");
+            SetMacro([], [], [], null, null);
+        }
         RebuildStepRows();
         SaveCurrentMacro();
         UpdateControls();
@@ -1687,7 +1702,7 @@ public partial class MainWindow : Window
 
     MacroSnapshot Snapshot(string what) =>
         new(macro.Steps.Select(step => step.Clone()).ToList(), macro.Parameters.Select(p => p.Clone()).ToList(),
-            macro.Triggers.Select(t => t.Clone()).ToList(), macro.Window?.Clone(), macro.Name, StepList.SelectedIndex, what);
+            macro.Triggers.Select(t => t.Clone()).ToList(), macro.Window?.Clone(), macro.Name, StepList.SelectedIndex, what, editingTrigger);
 
     /// <summary>Keeps the lines as they are now, before a change described by <paramref name="what"/>, for Undo.</summary>
     void Remember(string what)
@@ -1712,7 +1727,8 @@ public partial class MainWindow : Window
 
         SetMacro(snapshot.Steps.Select(step => step.Clone()), snapshot.Parameters.Select(p => p.Clone()),
             snapshot.Triggers.Select(t => t.Clone()), snapshot.Window?.Clone(), snapshot.Name);
-        RebuildStepRows(Math.Min(snapshot.Selected, macro.Steps.Count - 1));
+        editingTrigger = snapshot.Editing < macro.Triggers.Count ? snapshot.Editing : -1;
+        RebuildStepRows(Math.Min(snapshot.Selected, Lines.Count - 1));
         SaveCurrentMacro();
         validationMessage = null;
         transientMessage = verb + snapshot.What + ".";

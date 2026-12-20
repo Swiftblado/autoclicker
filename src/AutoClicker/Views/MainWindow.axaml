@@ -208,12 +208,25 @@
                   <Button x:Name="MacroParametersButton" Content="Parameters…" Margin="6,0,0,0"
                           ToolTip.Tip="Values this macro can be given when another macro runs it as a function, like which key to hold or which color to look for. Tie them to settings of its lines and checks." />
                   <Button x:Name="MacroTriggersButton" Content="Triggers…"
-                          ToolTip.Tip="Saved macros that run by themselves while this macro runs: when something shows up on screen, or every so often. The macro waits between lines while one runs." />
+                          ToolTip.Tip="Lines that run by themselves while this macro runs: when something shows up on screen, or every so often. Each trigger has its own lines, and runs them after the run ends, or between lines and then resumes or restarts the macro." />
                   <Button x:Name="MacroWindowButton" Content="Window…"
                           ToolTip.Tip="The window this macro is made for. When it runs it finds that window, brings it to the front and fits every position to where it is now, and to its size." />
                 </StackPanel>
 
                 <TextBlock x:Name="MacroSummary" Classes="unit" Margin="2,0,0,0" Text="No steps yet." TextWrapping="Wrap" />
+
+                <!-- Shown while the list holds a trigger's lines instead of the macro's. -->
+                <Border x:Name="TriggerLinesBar" IsVisible="False" CornerRadius="6" Padding="10,6" Background="#332563EB" BorderBrush="#3B82F6" BorderThickness="1">
+                  <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0">
+                      <Button x:Name="TriggerLinesSettingsButton" Content="Trigger settings…"
+                              ToolTip.Tip="Opens Triggers… at this trigger: what it watches for, and what the macro does when it goes off." />
+                      <Button x:Name="TriggerLinesBackButton" Content="Back to the macro" Classes="accent"
+                              ToolTip.Tip="Shows the macro's own lines again. The trigger keeps the lines you gave it." />
+                    </StackPanel>
+                    <TextBlock x:Name="TriggerLinesText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  </DockPanel>
+                </Border>
 
                 <!-- The list, with a line drawn over it to show where dragged lines will land. -->
                 <Panel>

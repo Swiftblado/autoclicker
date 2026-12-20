@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.7.0 (December 20, 2026)
+
+- New: **triggers run their own lines**. A trigger is no longer limited to one saved macro: select it in **Triggers…** and press **Edit its lines…**, and the main list shows its lines to build like a macro's, with any kind of line (clicks, keys, waits, If and While blocks, functions and more). **Back to the macro** shows the macro's own lines again. Trigger lines can use the macro's parameters, and they move with the macro's window.
+- New: each trigger has one of three choices for when it goes off. **Do the trigger after the run ends** lets the macro carry on and runs the trigger's lines once when the whole run ends by itself (not when you stop it). **Do the trigger and resume the run** works as triggers did before. **Do the trigger and restart the run** runs the trigger's lines, then starts the pass over from its first line.
+- Existing triggers keep working: the saved macro each one ran becomes its one Function line, set to resume the run. Macros saved with this version don't open in older versions.
+
 ## v3.6.0 (December 20, 2026)
 
 - New: **Window…** makes a macro for one window. Pick the window and give the text its title has, like "Roblox". When the macro runs, it finds the window nearest the front with that title and brings it to the front. Then it moves every click, area and point to where the window is now. If the window is bigger or smaller than when the macro was made, positions and sizes grow or shrink with its height, from its middle, the way a game's view does. A moved or resized game window no longer needs new positions or parameters: click into the window you want, then start the macro. Picking the window again somewhere else can move the macro's positions along with it. If no such window is open, the run stops and says so. Finding windows works on Windows only.

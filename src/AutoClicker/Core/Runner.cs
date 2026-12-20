@@ -111,6 +111,9 @@ public sealed class Runner
                 if (aheadOfTime && !multiplierMoved && !stopRequested)
                     lag?.ReportLateness(clock.Elapsed.TotalMilliseconds - next);
             }
+            // Ended by itself: a macro's "once the run ends" triggers that went off run now.
+            if (!stopRequested && !cancel.IsCancellationRequested && action is MacroAction finished)
+                finished.FinishRun(cancel);
         }
         finally
         {

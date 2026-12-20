@@ -47,8 +47,9 @@ public sealed class MacroAction : IInputAction
     /// <param name="arguments">For a function: the values its Function line gives its parameters.</param>
     /// <param name="caller">For a function: the macro running it, whose window it uses if it has none of its own.</param>
     /// <param name="callerValues">For a function: the parameter values of the macro running it, for "{name}" arguments.</param>
+    /// <param name="label">For a trigger's lines: what to call them in the live check view (they run like a function).</param>
     MacroAction(IInputBackend backend, Macro macro, RunControl control, LagGovernor? lag, Humanizer human, IReadOnlyList<string> callers,
-        IReadOnlyDictionary<string, string>? arguments, IReadOnlyDictionary<string, string>? callerValues, MacroAction? caller)
+        IReadOnlyDictionary<string, string>? arguments, IReadOnlyDictionary<string, string>? callerValues, MacroAction? caller, string? label = null)
     {
         this.backend = backend;
         this.caller = caller;
@@ -56,8 +57,8 @@ public sealed class MacroAction : IInputAction
         this.control = control;
         this.lag = lag;
         this.human = human;
-        nested = callers.Count > 0;
-        labelPrefix = nested ? "“" + callers[^1] + "” " : "";
+        nested = callers.Count > 0 || label != null;
+        labelPrefix = label != null ? label + " " : nested ? "“" + callers[^1] + "” " : "";
 
         // Parameters get their values now, once; the lines are copies with those values filled in
         // (a copy also keeps edits made in the UI while this runs out of what's executing).
@@ -74,13 +75,19 @@ public sealed class MacroAction : IInputAction
         }
 
         // Triggers belong to the macro the run started with; a function's own triggers don't run.
+        // A trigger's lines run like a function made of them, with this macro's parameter values.
         if (!nested)
             for (int t = 0; t < macro.Triggers.Count; t++)
             {
                 var trigger = macro.Triggers[t];
                 if (!trigger.Enabled) continue;
+                var lines = new Macro
+                {
+                    Steps = trigger.Steps,
+                    Parameters = macro.Parameters.Select(p => new MacroParameter { Name = p.Name, Kind = p.Kind, Default = values.GetValueOrDefault(p.Name, p.Default) }).ToList()
+                };
                 triggers.Add(new TriggerState(trigger, t + 1, MacroParameters.Apply(trigger.Condition, values),
-                    Load(trigger.MacroName, trigger.Arguments, chain)));
+                    new MacroAction(backend, lines, control, lag, human, chain, null, null, this, "trigger " + (t + 1))));
             }
     }
 
@@ -240,6 +247,13 @@ public sealed class MacroAction : IInputAction
                 }
                 var token = TokenOf(loops, cancel);
                 ParkForTriggers(token);
+                // A trigger that starts the macro over ran while it waited here.
+                if (Interlocked.Exchange(ref restartRequested, 0) == 1)
+                {
+                    CloseFrom(loops, 0);
+                    i = 0;
+                    continue;
+                }
                 if (token.IsCancellationRequested) continue;
 
                 Volatile.Write(ref currentStepIndex, i);
@@ -611,16 +625,20 @@ public sealed class MacroAction : IInputAction
     // ---------------------------------------------------------------- triggers
 
     /// <summary>A trigger as this run uses it.</summary>
-    sealed class TriggerState(MacroTrigger trigger, int number, Condition? condition, MacroAction? action)
+    sealed class TriggerState(MacroTrigger trigger, int number, Condition? condition, MacroAction action)
     {
         public MacroTrigger Trigger { get; } = trigger;
         public int Number { get; } = number;
         public Condition? Condition { get; } = condition;
-        public MacroAction? Action { get; } = action;
+        /// <summary>Its lines, ready to run.</summary>
+        public MacroAction Action { get; } = action;
         /// <summary>When it last ran (Every), on the action's clock.</summary>
         public double LastMs { get; set; } = double.NaN;
         /// <summary>When seen: ready to fire again (its condition has been false since it last fired).</summary>
         public bool Armed { get; set; } = true;
+        /// <summary>After the run: it went off, so its lines run once the run has ended. Set on a watcher thread, read by the runner's.</summary>
+        public bool Pending { get => Volatile.Read(ref pending) == 1; set => Volatile.Write(ref pending, value ? 1 : 0); }
+        int pending;
     }
 
     readonly List<TriggerState> triggers = [];
@@ -630,14 +648,17 @@ public sealed class MacroAction : IInputAction
     int triggersWanted;
     /// <summary>Set by the macro while it's held between lines for a trigger.</summary>
     readonly ManualResetEventSlim parked = new(false);
-    /// <summary>Set by a trigger whose function ran a Stop line: the macro ends.</summary>
+    /// <summary>Set by a trigger whose lines ran a Stop line: the macro ends.</summary>
     bool endRunRequested;
+    /// <summary>1 once a trigger that starts the macro over has run; the macro goes back to its first line.</summary>
+    int restartRequested;
 
     /// <summary>Starts the triggers' watchers for this pass; disposing stops them and waits for them.</summary>
     IDisposable? StartTriggers(CancellationToken cancel)
     {
         if (triggers.Count == 0) return null;
         Volatile.Write(ref endRunRequested, false);
+        Volatile.Write(ref restartRequested, 0);
         var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         var tasks = triggers.Select(t => Task.Run(() => WatchTrigger(t, stop.Token, cancel), CancellationToken.None)).ToArray();
         return new Stopper(() =>
@@ -656,15 +677,18 @@ public sealed class MacroAction : IInputAction
     void WatchTrigger(TriggerState state, CancellationToken stop, CancellationToken run)
     {
         var trigger = state.Trigger;
+        bool afterRun = trigger.Then == TriggerThen.AfterRun;
         int gap = Math.Max(1, trigger.IntervalMs);
         if (trigger.Kind == TriggerKind.Every && double.IsNaN(state.LastMs)) state.LastMs = Now;
         while (!stop.IsCancellationRequested)
         {
+            // Gone off already: it runs once, when the run ends, however often it's seen.
+            if (afterRun && state.Pending) return;
             int wait = trigger.Kind == TriggerKind.Every
                 ? (int)Math.Clamp(state.LastMs + gap - Now, 1, gap)
                 : gap;
             if (stop.WaitHandle.WaitOne(wait)) return;
-            if (control.IsPaused || state.Action == null) continue;
+            if (control.IsPaused) continue;
 
             bool fire;
             if (trigger.Kind == TriggerKind.Every) fire = Now - state.LastMs >= gap;
@@ -676,12 +700,17 @@ public sealed class MacroAction : IInputAction
                 state.Armed = !holds;
             }
             if (!fire) continue;
+            if (afterRun)
+            {
+                state.Pending = true;
+                return;
+            }
             RunTrigger(state, stop, run);
             state.LastMs = Now;
         }
     }
 
-    /// <summary>Holds the macro between lines, runs the trigger's function, and lets the macro go on.</summary>
+    /// <summary>Holds the macro between lines and runs the trigger's lines; then the macro carries on, or starts over.</summary>
     void RunTrigger(TriggerState state, CancellationToken stop, CancellationToken run)
     {
         lock (triggerTurn)
@@ -691,15 +720,39 @@ public sealed class MacroAction : IInputAction
             {
                 // Wait for the macro to reach the end of the line it's on.
                 if (WaitHandle.WaitAny([parked.WaitHandle, stop.WaitHandle]) != 0) return;
-                state.Action!.Perform(run);
-                if (state.Action.EndRun) {
+                state.Action.Perform(run);
+                if (state.Action.EndRun)
+                {
                     EndNote ??= state.Action.EndNote;
                     Volatile.Write(ref endRunRequested, true);
                 }
+                else if (state.Trigger.Then == TriggerThen.Restart && !run.IsCancellationRequested)
+                    Volatile.Write(ref restartRequested, 1);
             }
             finally
             {
                 Interlocked.Decrement(ref triggersWanted);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Once the run has ended by itself (its repeats done, or a Stop line): runs the lines of each
+    /// "once the run ends" trigger that went off during it, once each, in order. Not when it was stopped.
+    /// </summary>
+    public void FinishRun(CancellationToken cancel)
+    {
+        foreach (var state in triggers)
+        {
+            if (!state.Pending) continue;
+            state.Pending = false;
+            if (cancel.IsCancellationRequested) continue;
+            state.Action.Perform(cancel);
+            // A Stop line among them skips the rest.
+            if (state.Action.EndRun)
+            {
+                EndNote ??= state.Action.EndNote;
+                return;
             }
         }
     }

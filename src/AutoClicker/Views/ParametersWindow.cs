@@ -17,12 +17,14 @@ namespace AutoClicker.Views;
 /// </summary>
 sealed class ParametersWindow : Window
 {
-    public sealed record Result(List<MacroParameter> Parameters, List<MacroStep> Steps);
+    public sealed record Result(List<MacroParameter> Parameters, List<MacroStep> Steps, List<MacroTrigger> Triggers);
 
     static readonly IBrush Muted = new SolidColorBrush(Color.Parse("#8B95A7"));
 
     readonly List<MacroParameter> parameters;
     readonly List<MacroStep> steps;
+    /// <summary>Their lines can take the parameters too.</summary>
+    readonly List<MacroTrigger> triggers;
 
     readonly StackPanel parameterRows = new() { Spacing = 6 };
     readonly StackPanel tieRows = new() { Spacing = 4 };
@@ -41,6 +43,7 @@ sealed class ParametersWindow : Window
     {
         parameters = macro.Parameters.Select(p => p.Clone()).ToList();
         steps = macro.Steps.Select(s => s.Clone()).ToList();
+        triggers = macro.Triggers.Select(t => t.Clone()).ToList();
 
         Title = "Parameters";
         Icon = owner.Icon;
@@ -141,7 +144,7 @@ sealed class ParametersWindow : Window
                 var text = name.Text?.Trim() ?? "";
                 if (NameProblem(text, parameter) == "" && text != parameter.Name)
                 {
-                    MacroParameters.Retie(steps, parameter.Name, text);
+                    RetieAll(parameter.Name, text);
                     parameter.Name = text;
                     RebuildTies();
                     FillParameterChoices();
@@ -153,7 +156,7 @@ sealed class ParametersWindow : Window
                 var chosen = (ParameterKind)Math.Max(0, kind.SelectedIndex);
                 if (chosen == parameter.Kind) return;
                 // Its ties were for the old kind of value.
-                MacroParameters.Retie(steps, parameter.Name, null);
+                RetieAll(parameter.Name, null);
                 parameter.Kind = chosen;
                 parameter.Default = chosen switch { ParameterKind.Color => "#FF0000", ParameterKind.Key => "W", _ => "0" };
                 value.Text = parameter.Default;
@@ -164,7 +167,7 @@ sealed class ParametersWindow : Window
             value.TextChanged += (_, _) => { parameter.Default = value.Text?.Trim() ?? ""; Check(); };
             remove.Click += (_, _) =>
             {
-                MacroParameters.Retie(steps, parameter.Name, null);
+                RetieAll(parameter.Name, null);
                 parameters.Remove(parameter);
                 RebuildParameters();
                 RebuildTies();
@@ -186,12 +189,28 @@ sealed class ParametersWindow : Window
         return "";
     }
 
+    /// <summary>Every line that can take a parameter: the macro's, then each trigger's, with how to name it.</summary>
+    IEnumerable<(string Where, int Index, MacroStep Line)> AllLines()
+    {
+        for (int i = 0; i < steps.Count; i++) yield return ("Line ", i, steps[i]);
+        for (int t = 0; t < triggers.Count; t++)
+            for (int i = 0; i < triggers[t].Steps.Count; i++)
+                yield return ("Trigger " + (t + 1) + ", line ", i, triggers[t].Steps[i]);
+    }
+
+    /// <summary>Points every tie to <paramref name="from"/>, in the macro's lines and the triggers', at <paramref name="to"/> (null unties them).</summary>
+    void RetieAll(string from, string? to)
+    {
+        MacroParameters.Retie(steps, from, to);
+        foreach (var trigger in triggers) MacroParameters.Retie(trigger.Steps, from, to);
+    }
+
     void RebuildTies()
     {
         tieRows.Children.Clear();
         int count = 0;
-        for (int i = 0; i < steps.Count; i++)
-            foreach (var part in MacroParameters.WithChecks(steps[i]))
+        foreach (var (where, i, line) in AllLines())
+            foreach (var part in MacroParameters.WithChecks(line))
             {
                 if (part.Uses == null) continue;
                 foreach (var (fieldId, name) in part.Uses.ToList())
@@ -210,7 +229,7 @@ sealed class ParametersWindow : Window
                     tieRows.Children.Add(Row(
                         new TextBlock
                         {
-                            Text = PartLabel(i, steps[i], part) + "  ·  " + (field?.Label ?? fieldId) + " takes " + name + (known ? "" : "  (no such parameter: it keeps its own value)"),
+                            Text = PartLabel(where, i, line, part) + "  ·  " + (field?.Label ?? fieldId) + " takes " + name + (known ? "" : "  (no such parameter: it keeps its own value)"),
                             Width = 560, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
                         },
                         untie));
@@ -220,16 +239,16 @@ sealed class ParametersWindow : Window
         if (count == 0) tieRows.Children.Add(Hint("None yet. Tie one below."));
     }
 
-    static string PartLabel(int index, MacroStep line, MacroStep part) =>
-        "Line " + (index + 1) + (part == line ? ": " + line.Describe() : ", check: " + part.DescribeLook());
+    static string PartLabel(string where, int index, MacroStep line, MacroStep part) =>
+        where + (index + 1) + (part == line ? ": " + line.Describe() : ", check: " + part.DescribeLook());
 
     void FillTargets()
     {
         targets = [];
-        for (int i = 0; i < steps.Count; i++)
-            foreach (var part in MacroParameters.WithChecks(steps[i]))
+        foreach (var (where, i, line) in AllLines())
+            foreach (var part in MacroParameters.WithChecks(line))
                 if (MacroParameters.Fields.Any(f => f.AppliesTo(part)))
-                    targets.Add((PartLabel(i, steps[i], part), part));
+                    targets.Add((PartLabel(where, i, line, part), part));
         int keep = targetBox.SelectedIndex;
         targetBox.ItemsSource = targets.Select(t => t.Label).ToList();
         targetBox.SelectedIndex = targets.Count == 0 ? -1 : Math.Clamp(keep, 0, targets.Count - 1);
@@ -284,7 +303,7 @@ sealed class ParametersWindow : Window
             }
             if (parameter.Kind == ParameterKind.Color) parameter.Default = ColorMatch.Normalize(parameter.Default)!;
         }
-        Close(new Result(parameters, steps));
+        Close(new Result(parameters, steps, triggers));
     }
 
     void ShowProblem(string? text)

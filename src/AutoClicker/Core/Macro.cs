@@ -14,7 +14,8 @@ public sealed class Macro
     // Version 3 (3.1) added checks that aim clicks, and a separate "and"/"or" for each condition item.
     // Version 4 (3.4) added parameters, triggers, scroll lines, While watching, measured checks and
     // image matching by likeness (MatchPercent) instead of per-pixel tolerance.
-    const int CurrentVersion = 4;
+    // Version 5 (3.7) gave triggers their own lines (Steps) and a Then, instead of one saved macro.
+    const int CurrentVersion = 5;
 
     static readonly JsonSerializerOptions JsonOptions = new()
     {

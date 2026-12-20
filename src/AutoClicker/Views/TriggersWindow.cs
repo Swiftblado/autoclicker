@@ -13,17 +13,18 @@ using Avalonia.Media;
 namespace AutoClicker.Views;
 
 /// <summary>
-/// Sets up a macro's triggers: saved macros that run by themselves while it runs, when something
-/// shows up on screen or every so often.
+/// Sets up a macro's triggers: lines that run by themselves while it runs, when something shows
+/// up on screen or every so often.
 /// </summary>
 sealed class TriggersWindow : Window
 {
+    /// <summary>The triggers, and the one whose lines to edit next in the main window (-1: none).</summary>
+    public sealed record Result(List<MacroTrigger> Triggers, int EditLines);
+
     static readonly IBrush Muted = new SolidColorBrush(Color.Parse("#8B95A7"));
 
     readonly IInputBackend backend;
     readonly List<MacroTrigger> triggers;
-    readonly List<MacroParameter> own;
-    readonly string? ownName;
 
     readonly ListBox list = new() { Height = 130, Width = 620 };
     readonly StackPanel editor = new() { Spacing = 8 };
@@ -31,16 +32,35 @@ sealed class TriggersWindow : Window
     readonly ComboBox kindBox = new()
     {
         Width = 260, ItemsSource = new[] { "When something shows up on screen", "Every so often" },
-        [ToolTip.TipProperty] = "When something shows up: runs each time its condition turns true (once, until it's false again). Every so often: runs on a timer."
+        [ToolTip.TipProperty] = "When something shows up: goes off each time its condition turns true (once, until it's false again). Every so often: goes off on a timer."
     };
     readonly Button conditionButton = new() { Content = "What to watch for…", [ToolTip.TipProperty] = "Opens the condition window: the screen checks that set it off." };
     readonly TextBlock conditionText = new() { Width = 420, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Foreground = Muted };
     readonly StackPanel conditionRow = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     readonly TextBlock intervalLabel = new() { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.85 };
     readonly NumericUpDown interval = new() { Minimum = 1, Maximum = 86_400_000, Width = 110, FormatString = "0", Increment = 50 };
-    readonly Button functionButton = new() { Content = "Functions ▾", Width = 110, [ToolTip.TipProperty] = "The saved macro to run." };
-    readonly TextBlock functionText = new() { VerticalAlignment = VerticalAlignment.Center, MaxWidth = 400, TextTrimming = TextTrimming.CharacterEllipsis };
-    readonly StackPanel argumentRows = new() { Spacing = 4 };
+    readonly Button linesButton = new()
+    {
+        Content = "Edit its lines…",
+        [ToolTip.TipProperty] = "Shows the trigger's lines in the main window, to add and change them like the macro's own. Any kind of line works; a Function line runs a saved macro."
+    };
+    readonly TextBlock linesText = new() { VerticalAlignment = VerticalAlignment.Center, MaxWidth = 460, TextTrimming = TextTrimming.CharacterEllipsis };
+    // One of the three is always picked.
+    readonly RadioButton thenAfterRun = new()
+    {
+        GroupName = "then", Content = "Do the trigger after the run ends",
+        [ToolTip.TipProperty] = "The macro carries on. Once the whole run has ended by itself (its passes done, or a Stop line), the trigger's lines run once. Not when you stop the run."
+    };
+    readonly RadioButton thenResume = new()
+    {
+        GroupName = "then", Content = "Do the trigger and resume the run",
+        [ToolTip.TipProperty] = "The macro finishes the line it's on and waits; the trigger's lines run; then the macro carries on from where it was."
+    };
+    readonly RadioButton thenRestart = new()
+    {
+        GroupName = "then", Content = "Do the trigger and restart the run",
+        [ToolTip.TipProperty] = "The macro finishes the line it's on and waits; the trigger's lines run; then the macro starts this pass over from its first line."
+    };
     readonly TextBlock problem = new() { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap, MaxWidth = 620, IsVisible = false };
 
     bool loading;
@@ -48,17 +68,15 @@ sealed class TriggersWindow : Window
     bool redrawing;
     readonly System.Collections.ObjectModel.ObservableCollection<string> rows = [];
     bool editingCondition;
-    Dictionary<string, string> arguments = new(StringComparer.OrdinalIgnoreCase);
 
-    public static Task<List<MacroTrigger>?> EditAsync(Window owner, IInputBackend backend, Macro macro) =>
-        new TriggersWindow(owner, backend, macro).ShowDialog<List<MacroTrigger>?>(owner);
+    /// <param name="select">The trigger to show first (from 0), or -1 for the first.</param>
+    public static Task<Result?> EditAsync(Window owner, IInputBackend backend, Macro macro, int select = -1) =>
+        new TriggersWindow(owner, backend, macro, select).ShowDialog<Result?>(owner);
 
-    TriggersWindow(Window owner, IInputBackend backend, Macro macro)
+    TriggersWindow(Window owner, IInputBackend backend, Macro macro, int select)
     {
         this.backend = backend;
         triggers = macro.Triggers.Select(t => t.Clone()).ToList();
-        own = macro.Parameters;
-        ownName = macro.Name;
 
         Title = "Triggers";
         Icon = owner.Icon;
@@ -76,15 +94,18 @@ sealed class TriggersWindow : Window
         kindBox.SelectionChanged += (_, _) => { Change(t => t.Kind = (TriggerKind)Math.Max(0, kindBox.SelectedIndex)); UpdateKind(); };
         interval.ValueChanged += (_, _) => Change(t => t.IntervalMs = (int)(interval.Value ?? 500));
         conditionButton.Click += async (_, _) => await EditConditionAsync();
-        functionButton.Click += (_, _) => ShowFunctionMenu();
-        RefreshList(triggers.Count > 0 ? 0 : -1);
+        linesButton.Click += (_, _) => { if (Selected is { } t) Close(new Result(triggers, triggers.IndexOf(t))); };
+        thenAfterRun.IsCheckedChanged += (_, _) => { if (thenAfterRun.IsChecked == true) Change(t => t.Then = TriggerThen.AfterRun); };
+        thenResume.IsCheckedChanged += (_, _) => { if (thenResume.IsChecked == true) Change(t => t.Then = TriggerThen.Resume); };
+        thenRestart.IsCheckedChanged += (_, _) => { if (thenRestart.IsChecked == true) Change(t => t.Then = TriggerThen.Restart); };
+        RefreshList(triggers.Count == 0 ? -1 : select >= 0 && select < triggers.Count ? select : 0);
     }
 
     MacroTrigger? Selected => list.SelectedIndex >= 0 && list.SelectedIndex < triggers.Count ? triggers[list.SelectedIndex] : null;
 
     Control Build()
     {
-        var add = new Button { Content = "+ Trigger", [ToolTip.TipProperty] = "Adds a trigger; set it up below." };
+        var add = new Button { Content = "+ Trigger", [ToolTip.TipProperty] = "Adds a trigger; set it up below, then give it lines with Edit its lines." };
         add.Click += (_, _) =>
         {
             triggers.Add(new MacroTrigger { Kind = TriggerKind.WhenSeen, IntervalMs = 250 });
@@ -98,7 +119,7 @@ sealed class TriggersWindow : Window
             triggers.Remove(t);
             RefreshList(Math.Min(at, triggers.Count - 1));
         };
-        var duplicate = new Button { Content = "Duplicate", [ToolTip.TipProperty] = "Adds a copy of the selected trigger, screen checks included." };
+        var duplicate = new Button { Content = "Duplicate", [ToolTip.TipProperty] = "Adds a copy of the selected trigger, screen checks and lines included." };
         duplicate.Click += (_, _) =>
         {
             if (Selected is not { } t) return;
@@ -111,8 +132,8 @@ sealed class TriggersWindow : Window
             Row(enabled, kindBox),
             conditionRow,
             Row(intervalLabel, interval, Label("ms")),
-            Row(Label("Run"), functionButton, functionText),
-            argumentRows
+            Row(Label("Runs"), linesButton, linesText),
+            new StackPanel { Spacing = 2, Children = { thenAfterRun, thenResume, thenRestart } }
         ]);
 
         var ok = new Button { Content = "OK", MinWidth = 90, IsDefault = true, HorizontalContentAlignment = HorizontalAlignment.Center, Classes = { "accent" } };
@@ -126,9 +147,10 @@ sealed class TriggersWindow : Window
             Spacing = 10,
             Children =
             {
-                Hint("While this macro runs, each trigger watches in the background. When one goes off, the macro finishes the line " +
-                     "it's on and waits; the trigger's saved macro runs; then the macro carries on. A Stop line in it ends the whole run. " +
-                     "Triggers don't go off while paused, and only the macro you start runs its triggers (not one run as a function)."),
+                Hint("While this macro runs, each trigger watches in the background. When one goes off, its own lines run, " +
+                     "and its choice below says what the macro does: wait for the run to end first, carry on afterwards, or start over. " +
+                     "A Stop line among its lines ends the whole run. Triggers don't go off while paused, and only the macro you start " +
+                     "runs its triggers (not one run as a function)."),
                 list,
                 Row(add, duplicate, remove),
                 editor,
@@ -170,8 +192,9 @@ sealed class TriggersWindow : Window
             enabled.IsChecked = t.Enabled;
             kindBox.SelectedIndex = (int)t.Kind;
             interval.Value = Math.Max(1, t.IntervalMs);
-            arguments = t.Arguments == null ? new(StringComparer.OrdinalIgnoreCase) : new(t.Arguments, StringComparer.OrdinalIgnoreCase);
-            ArgumentRows.Fill(argumentRows, t.MacroName, arguments, () => Change(x => x.Arguments = ArgumentRows.Keep(x.MacroName, arguments)));
+            thenAfterRun.IsChecked = t.Then == TriggerThen.AfterRun;
+            thenResume.IsChecked = t.Then == TriggerThen.Resume;
+            thenRestart.IsChecked = t.Then == TriggerThen.Restart;
         }
         finally { loading = false; }
         UpdateKind();
@@ -182,12 +205,12 @@ sealed class TriggersWindow : Window
         var t = Selected;
         if (t == null) return;
         conditionRow.IsVisible = t.Kind == TriggerKind.WhenSeen;
-        intervalLabel.Text = t.Kind == TriggerKind.WhenSeen ? "Look every" : "Run every";
+        intervalLabel.Text = t.Kind == TriggerKind.WhenSeen ? "Look every" : "Go off every";
         ToolTip.SetTip(interval, t.Kind == TriggerKind.WhenSeen
             ? "How often to look at the screen for it. Shorter notices sooner but uses more of your computer."
-            : "How long from one run of its macro to the next.");
+            : "How long from one run of its lines to the next.");
         conditionText.Text = t.Condition?.Checks().Any() == true ? "When " + t.Condition.Describe() : "Nothing to watch for yet.";
-        functionText.Text = string.IsNullOrEmpty(t.MacroName) ? "No macro chosen yet." : "“" + t.MacroName + "”";
+        linesText.Text = t.Steps.Count == 0 ? "No lines yet." : t.DescribeLines();
     }
 
     /// <summary>Applies an editor change to the selected trigger and redraws its line in the list.</summary>
@@ -219,39 +242,20 @@ sealed class TriggersWindow : Window
         finally { editingCondition = false; }
     }
 
-    void ShowFunctionMenu()
-    {
-        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
-        var names = MacroLibrary.Names().Where(n => !n.Equals(ownName, StringComparison.OrdinalIgnoreCase)).ToList();
-        foreach (var name in names)
-        {
-            var item = new MenuItem { Header = name };
-            item.Click += (_, _) =>
-            {
-                Change(x => { x.MacroName = name; x.Arguments = null; });
-                LoadSelected();
-            };
-            menu.Items.Add(item);
-        }
-        if (names.Count == 0) menu.Items.Add(new MenuItem { Header = "No other saved macros yet. Save one with Save… first.", IsEnabled = false });
-        menu.ShowAt(functionButton);
-    }
-
     void Accept()
     {
         for (int k = 0; k < triggers.Count; k++)
         {
             var t = triggers[k];
             if (!t.Enabled) continue;
-            var trouble = t.Problem() ?? ArgumentRows.Problem(t.MacroName, t.Arguments, own);
-            if (trouble != null)
+            if (t.Problem() is { } trouble)
             {
                 list.SelectedIndex = k;
                 ShowProblem("Trigger " + (k + 1) + " " + trouble + " Fix it, switch it off, or remove it.");
                 return;
             }
         }
-        Close(triggers);
+        Close(new Result(triggers, -1));
     }
 
     void ShowProblem(string? text)
