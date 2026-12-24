@@ -48,18 +48,18 @@ sealed class TriggersWindow : Window
     // One of the three is always picked.
     readonly RadioButton thenAfterRun = new()
     {
-        GroupName = "then", Content = "Do the trigger after the run ends",
+        GroupName = "then", Content = "Trigger after the run ends",
         [ToolTip.TipProperty] = "The macro carries on. Once the whole run has ended by itself (its passes done, or a Stop line), the trigger's lines run once. Not when you stop the run."
     };
     readonly RadioButton thenResume = new()
     {
-        GroupName = "then", Content = "Do the trigger and resume the run",
-        [ToolTip.TipProperty] = "The macro finishes the line it's on and waits; the trigger's lines run; then the macro carries on from where it was."
+        GroupName = "then", Content = "Trigger and resume the run",
+        [ToolTip.TipProperty] = "The macro stops at once, whatever it's doing (a Wait, a held key or drag, a function), and the trigger's lines run. Then the macro carries on exactly where it was: a Wait finishes the time it had left. A held key or button is let go and not pressed again."
     };
     readonly RadioButton thenRestart = new()
     {
-        GroupName = "then", Content = "Do the trigger and restart the run",
-        [ToolTip.TipProperty] = "The macro finishes the line it's on and waits; the trigger's lines run; then the macro starts this pass over from its first line."
+        GroupName = "then", Content = "Trigger and restart the run",
+        [ToolTip.TipProperty] = "The macro stops at once, whatever it's doing (a Wait, a held key or drag, a function), and the trigger's lines run. Then the macro starts this pass over from its first line."
     };
     readonly TextBlock problem = new() { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap, MaxWidth = 620, IsVisible = false };
 

@@ -208,7 +208,7 @@
                   <Button x:Name="MacroParametersButton" Content="Parameters…" Margin="6,0,0,0"
                           ToolTip.Tip="Values this macro can be given when another macro runs it as a function, like which key to hold or which color to look for. Tie them to settings of its lines and checks." />
                   <Button x:Name="MacroTriggersButton" Content="Triggers…"
-                          ToolTip.Tip="Lines that run by themselves while this macro runs: when something shows up on screen, or every so often. Each trigger has its own lines, and runs them after the run ends, or between lines and then resumes or restarts the macro." />
+                          ToolTip.Tip="Lines that run by themselves while this macro runs: when something shows up on screen, or every so often. Each trigger has its own lines, and runs them after the run ends, or at once (interrupting waits, held keys and functions) and then resumes or restarts the macro." />
                   <Button x:Name="MacroWindowButton" Content="Window…"
                           ToolTip.Tip="The window this macro is made for. When it runs it finds that window, brings it to the front and fits every position to where it is now, and to its size." />
                 </StackPanel>

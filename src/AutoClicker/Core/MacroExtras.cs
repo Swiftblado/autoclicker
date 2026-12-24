@@ -81,9 +81,9 @@ public enum TriggerKind
 /// <summary>What the macro does about a trigger that went off.</summary>
 public enum TriggerThen
 {
-    /// <summary>The macro waits between lines while the trigger's lines run, then carries on.</summary>
+    /// <summary>The macro stops at once, wherever it is (a Wait, a held key, a function), while the trigger's lines run, then carries on where it was.</summary>
     Resume,
-    /// <summary>The macro waits between lines while the trigger's lines run, then starts this pass over from its first line.</summary>
+    /// <summary>The macro stops at once, wherever it is, while the trigger's lines run, then starts this pass over from its first line.</summary>
     Restart,
     /// <summary>The macro carries on; once the whole run has ended by itself, the trigger's lines run once.</summary>
     AfterRun

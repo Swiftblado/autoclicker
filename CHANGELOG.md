@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.8.0 (December 24, 2026)
+
+- Changed: triggers set to **Trigger and resume the run** or **Trigger and restart the run** now interrupt the macro at once, instead of waiting for the line it's on to finish. A Wait, a While waiting for its next look, a held key or drag, and a function partway through all stop right there while the trigger's lines run. With resume, the macro then carries on exactly where it was. A Wait finishes only the time it had left, a function carries on from its line, and loop timers don't count the trigger's time. A held key or mouse button is let go when the trigger goes off and isn't pressed again. With restart, the macro leaves any function or loop and starts the pass over from its first line.
+- Changed: the three trigger choices are now named **Trigger after the run ends**, **Trigger and resume the run** and **Trigger and restart the run**.
+
 ## v3.7.0 (December 20, 2026)
 
 - New: **triggers run their own lines**. A trigger is no longer limited to one saved macro: select it in **Triggers…** and press **Edit its lines…**, and the main list shows its lines to build like a macro's, with any kind of line (clicks, keys, waits, If and While blocks, functions and more). **Back to the macro** shows the macro's own lines again. Trigger lines can use the macro's parameters, and they move with the macro's window.

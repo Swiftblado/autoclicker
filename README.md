@@ -76,9 +76,9 @@ Lines inside a block are indented, with a guide line per level, and blocks can g
 
 **Triggers…** adds triggers that go off by themselves while the macro runs: **when something shows up on screen** (a condition, looked at every so often; it goes off once each time the condition turns true) or **every so often**. Each trigger has its own lines, of any kind: select it and press **Edit its lines…**, and the main list shows its lines to add and change like the macro's own (a Function line runs a saved macro), until you press **Back to the macro**. Its lines can use the macro's parameters. Each trigger also has one of three choices for when it goes off:
 
-- **Do the trigger after the run ends**: the macro carries on, and once the whole run has ended by itself (its passes done, or a Stop line) the trigger's lines run once. Not when you stop the run yourself.
-- **Do the trigger and resume the run**: the macro finishes the line it's on and waits while the trigger's lines run, then carries on.
-- **Do the trigger and restart the run**: the same, but then the macro starts this pass over from its first line. The pass count carries on.
+- **Trigger after the run ends**: the macro carries on, and once the whole run has ended by itself (its passes done, or a Stop line) the trigger's lines run once. Not when you stop the run yourself.
+- **Trigger and resume the run**: the macro stops at once, whatever it's doing (a Wait, a held key or drag, a function), and the trigger's lines run. Then the macro carries on exactly where it was: a Wait finishes the time it had left, a function carries on from its line. A held key or button is let go and not pressed again.
+- **Trigger and restart the run**: the macro stops at once in the same way, the trigger's lines run, then the macro starts this pass over from its first line. The pass count carries on.
 
 A Stop line among a trigger's lines ends the whole run. Triggers don't go off while paused, and only the macro you start runs its triggers.
 

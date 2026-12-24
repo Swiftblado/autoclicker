@@ -234,6 +234,8 @@ public sealed class MacroAction : IInputAction
                 if (cancel.IsCancellationRequested) return;
                 if (Volatile.Read(ref endRunRequested))
                 {
+                    // A trigger's Stop line: the go-to-line it left to get out of functions is done with.
+                    control.TakeJump();
                     EndRun = true;
                     return;
                 }
@@ -246,14 +248,6 @@ public sealed class MacroAction : IInputAction
                     continue;
                 }
                 var token = TokenOf(loops, cancel);
-                ParkForTriggers(token);
-                // A trigger that starts the macro over ran while it waited here.
-                if (Interlocked.Exchange(ref restartRequested, 0) == 1)
-                {
-                    CloseFrom(loops, 0);
-                    i = 0;
-                    continue;
-                }
                 if (token.IsCancellationRequested) continue;
 
                 Volatile.Write(ref currentStepIndex, i);
@@ -498,7 +492,7 @@ public sealed class MacroAction : IInputAction
             int gap = Math.Max(1, opener.IntervalMs);   // 0 = nonstop, with a breath between looks
             while (!stopToken.WaitHandle.WaitOne(gap))
             {
-                if (control.IsPaused) continue;
+                if (control.IsPaused || control.IsServing) continue;   // the loop stands still meanwhile
                 bool timeUp = opener.Watch == WatchMode.StopAtOnce && opener.LimitMs > 0 && Now - loop.StartMs >= opener.LimitMs;
                 if (!timeUp)
                 {
@@ -639,30 +633,32 @@ public sealed class MacroAction : IInputAction
         /// <summary>After the run: it went off, so its lines run once the run has ended. Set on a watcher thread, read by the runner's.</summary>
         public bool Pending { get => Volatile.Read(ref pending) == 1; set => Volatile.Write(ref pending, value ? 1 : 0); }
         int pending;
+        /// <summary>Resume or restart: it went off and waits for the run's thread to run its lines.</summary>
+        public bool Wanted { get => Volatile.Read(ref wanted) == 1; set => Volatile.Write(ref wanted, value ? 1 : 0); }
+        int wanted;
+        /// <summary>Set once the run's thread has run (or dropped) its lines.</summary>
+        public ManualResetEventSlim Done { get; } = new(false);
     }
 
     readonly List<TriggerState> triggers = [];
-    /// <summary>One trigger runs at a time.</summary>
-    readonly object triggerTurn = new();
-    /// <summary>Triggers waiting for the macro to hold still, or running.</summary>
-    int triggersWanted;
-    /// <summary>Set by the macro while it's held between lines for a trigger.</summary>
-    readonly ManualResetEventSlim parked = new(false);
     /// <summary>Set by a trigger whose lines ran a Stop line: the macro ends.</summary>
     bool endRunRequested;
-    /// <summary>1 once a trigger that starts the macro over has run; the macro goes back to its first line.</summary>
-    int restartRequested;
 
-    /// <summary>Starts the triggers' watchers for this pass; disposing stops them and waits for them.</summary>
+    /// <summary>
+    /// Starts the triggers' watchers for this pass, and lets them interrupt it; disposing stops
+    /// them and waits for them.
+    /// </summary>
     IDisposable? StartTriggers(CancellationToken cancel)
     {
         if (triggers.Count == 0) return null;
         Volatile.Write(ref endRunRequested, false);
-        Volatile.Write(ref restartRequested, 0);
+        foreach (var state in triggers) state.Wanted = false;
+        control.SetInterrupts(() => ServeTriggers(cancel));
         var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        var tasks = triggers.Select(t => Task.Run(() => WatchTrigger(t, stop.Token, cancel), CancellationToken.None)).ToArray();
+        var tasks = triggers.Select(t => Task.Run(() => WatchTrigger(t, stop.Token), CancellationToken.None)).ToArray();
         return new Stopper(() =>
         {
+            control.SetInterrupts(null);
             stop.Cancel();
             try { Task.WaitAll(tasks, 10_000); } catch (AggregateException) { }
             stop.Dispose();
@@ -674,7 +670,7 @@ public sealed class MacroAction : IInputAction
         public void Dispose() => stop();
     }
 
-    void WatchTrigger(TriggerState state, CancellationToken stop, CancellationToken run)
+    void WatchTrigger(TriggerState state, CancellationToken stop)
     {
         var trigger = state.Trigger;
         bool afterRun = trigger.Then == TriggerThen.AfterRun;
@@ -688,7 +684,8 @@ public sealed class MacroAction : IInputAction
                 ? (int)Math.Clamp(state.LastMs + gap - Now, 1, gap)
                 : gap;
             if (stop.WaitHandle.WaitOne(wait)) return;
-            if (control.IsPaused) continue;
+            // Paused, or another trigger's lines running: the macro stands still, and so does this.
+            if (control.IsPaused || control.IsServing) continue;
 
             bool fire;
             if (trigger.Kind == TriggerKind.Every) fire = Now - state.LastMs >= gap;
@@ -705,40 +702,52 @@ public sealed class MacroAction : IInputAction
                 state.Pending = true;
                 return;
             }
-            RunTrigger(state, stop, run);
+
+            // The run's thread runs the lines, wherever it is: see RunControl.RequestInterrupt.
+            state.Done.Reset();
+            state.Wanted = true;
+            control.RequestInterrupt();
+            WaitHandle.WaitAny([state.Done.WaitHandle, stop.WaitHandle]);
+            if (stop.IsCancellationRequested)
+            {
+                state.Wanted = false;
+                return;
+            }
             state.LastMs = Now;
         }
     }
 
-    /// <summary>Holds the macro between lines and runs the trigger's lines; then the macro carries on, or starts over.</summary>
-    void RunTrigger(TriggerState state, CancellationToken stop, CancellationToken run)
+    /// <summary>
+    /// The run's thread, called from wherever it is (between lines, in a Wait, inside a function):
+    /// runs the lines of each trigger that went off. Then the macro carries on where it was, or
+    /// starts the pass over (a go-to-line to its first line takes it out of any function and loop).
+    /// </summary>
+    void ServeTriggers(CancellationToken run)
     {
-        lock (triggerTurn)
+        bool restart = false;
+        foreach (var state in triggers)
         {
-            Interlocked.Increment(ref triggersWanted);
-            try
+            if (!state.Wanted) continue;
+            if (!run.IsCancellationRequested && !Volatile.Read(ref endRunRequested))
             {
-                // Wait for the macro to reach the end of the line it's on.
-                if (WaitHandle.WaitAny([parked.WaitHandle, stop.WaitHandle]) != 0) return;
                 state.Action.Perform(run);
                 if (state.Action.EndRun)
                 {
                     EndNote ??= state.Action.EndNote;
                     Volatile.Write(ref endRunRequested, true);
                 }
-                else if (state.Trigger.Then == TriggerThen.Restart && !run.IsCancellationRequested)
-                    Volatile.Write(ref restartRequested, 1);
+                else if (state.Trigger.Then == TriggerThen.Restart) restart = true;
             }
-            finally
-            {
-                Interlocked.Decrement(ref triggersWanted);
-            }
+            state.Wanted = false;
+            state.Done.Set();
         }
+        // After all of them, or the go-to-line would cut the next one's lines short.
+        if ((restart || Volatile.Read(ref endRunRequested)) && !run.IsCancellationRequested) control.JumpTo(0);
     }
 
     /// <summary>
     /// Once the run has ended by itself (its repeats done, or a Stop line): runs the lines of each
-    /// "once the run ends" trigger that went off during it, once each, in order. Not when it was stopped.
+    /// "after the run ends" trigger that went off during it, once each, in order. Not when it was stopped.
     /// </summary>
     public void FinishRun(CancellationToken cancel)
     {
@@ -754,22 +763,6 @@ public sealed class MacroAction : IInputAction
                 EndNote ??= state.Action.EndNote;
                 return;
             }
-        }
-    }
-
-    /// <summary>The macro's side: while a trigger wants a turn, wait here, between lines.</summary>
-    void ParkForTriggers(CancellationToken cancel)
-    {
-        if (Volatile.Read(ref triggersWanted) == 0) return;
-        parked.Set();
-        try
-        {
-            while (Volatile.Read(ref triggersWanted) > 0 && !cancel.IsCancellationRequested)
-                cancel.WaitHandle.WaitOne(5);
-        }
-        finally
-        {
-            parked.Reset();
         }
     }
 
@@ -804,6 +797,8 @@ public sealed class MacroAction : IInputAction
         if (cancel.IsCancellationRequested) return;
 
         Quiet(false);
+        // A trigger going off lets go of a held key or button at once (the hold isn't redone).
+        using var holds = control.CutHolds(cancel);
         long started = Stopwatch.GetTimestamp();
         try
         {
@@ -812,7 +807,7 @@ public sealed class MacroAction : IInputAction
                 switch (step.Kind)
                 {
                     case StepKind.Move when step.MoveBy:
-                        RunMoveBy(step.ToX, step.ToY, step.DurationMs, cancel);
+                        RunMoveBy(step.ToX, step.ToY, step.DurationMs, holds.Token);
                         break;
 
                     case StepKind.Move:
@@ -855,11 +850,11 @@ public sealed class MacroAction : IInputAction
 
                     case StepKind.Drag:
                         RunDrag(step.Button, human.Spread(from, fromBox), human.Spread(to, toBox),
-                            human.Vary(human.Spread(step.DurationMs, step.VaryMs, floor: 10)), cancel);
+                            human.Vary(human.Spread(step.DurationMs, step.VaryMs, floor: 10)), cancel, holds.Token);
                         break;
 
                     case StepKind.Key:
-                        RunKey(step, cancel);
+                        RunKey(step, holds.Token);
                         break;
                 }
             }
@@ -895,7 +890,8 @@ public sealed class MacroAction : IInputAction
         }
     }
 
-    void RunDrag(ClickButton button, PixelPoint from, PixelPoint to, int durationMs, CancellationToken cancel)
+    /// <param name="hold">Cuts the drag short once the button is down: it jumps to the end and lets go.</param>
+    void RunDrag(ClickButton button, PixelPoint from, PixelPoint to, int durationMs, CancellationToken cancel, CancellationToken hold)
     {
         human.MoveTo(backend, from, cancel);
         human.Settle(cancel);
@@ -903,7 +899,7 @@ public sealed class MacroAction : IInputAction
         backend.SendMouseButton(button, true);
         try
         {
-            DragAction.Glide(backend, from, to, durationMs, cancel);
+            DragAction.Glide(backend, from, to, durationMs, hold);
         }
         finally
         {
